@@ -1,0 +1,82 @@
+{
+  "name": "writer-assistant",
+  "version": "1.0.1",
+  "description": "作家助手 - AI 对话与小说创作桌面版 (Writer's Assistant)",
+  "license": "MIT",
+  "main": "electron/main.js",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "electron:dev": "concurrently \"vite\" \"wait-on http://localhost:5173 && electron .\"",
+    "electron:dev:clean": "concurrently \"vite\" \"wait-on http://localhost:5173 && node electron/start.js\"",
+    "electron:build": "vite build && electron-builder",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "cheerio": "^1.2.0",
+    "clsx": "^2.1.1",
+    "electron-store": "^8.2.0",
+    "lucide-react": "^0.400.0",
+    "mammoth": "^1.8.0",
+    "minisearch": "^7.2.0",
+    "pdf-parse": "^1.1.1",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-markdown": "^9.0.1",
+    "remark-gfm": "^4.0.0",
+    "tailwind-merge": "^2.4.0",
+    "uuid": "^10.0.0",
+    "word-extractor": "^1.0.4"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.3",
+    "@types/react-dom": "^18.3.0",
+    "@types/uuid": "^10.0.0",
+    "@vitejs/plugin-react": "^4.3.1",
+    "autoprefixer": "^10.4.19",
+    "concurrently": "^8.2.2",
+    "electron": "^31.0.0",
+    "electron-builder": "^24.13.3",
+    "postcss": "^8.4.39",
+    "tailwindcss": "^3.4.6",
+    "typescript": "^5.5.3",
+    "vite": "^5.3.4",
+    "wait-on": "^7.2.0"
+  },
+  "build": {
+    "appId": "com.writers-assistant.app",
+    "productName": "作家助手",
+    "copyright": "Copyright © 2026 作家助手",
+    "directories": {
+      "output": "release-v1.0.1"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "public/icon.ico",
+      "CHANGELOG.md",
+      "license.txt",
+      "!electron/assets/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "electron/assets/deepseek_tokenizer",
+        "to": "assets/deepseek_tokenizer"
+      }
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "public/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "作家助手",
+      "license": "license.txt",
+      "include": "build/installer.nsh"
+    },
+    "npmRebuild": false
+  }
+}
