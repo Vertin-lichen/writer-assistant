@@ -1,5 +1,20 @@
 # 更新日志
 
+## [1.0.2] - 2026-08-10
+
+### 修复
+- **Token 计算与上下文统计完善**：
+  - 透传 API 返回的 `reasoning_tokens` 到消息指标（`MessageMetrics.reasoningTokens`），修复 MessageBubble 上「思考 N」标签永远不显示的问题（writingLoop onStreamEnd / useChat finalMetrics / 流式 metrics 均已补齐）
+  - TokenBar 新增工具 schema token 计入，与 API `prompt_tokens` 口径对齐（修复工具定义 JSON 未纳入上下文估算导致的低估，创作模式下含 STORY_TOOLS + INSTRUCTION_TOOLS + 可选 SEARCH_TOOLS）
+  - 统一客户端 fallback 估算的 tool 消息分类（从 output 改为 input），与服务端 `tokens.js` 对齐；补充 `tool_calls` JSON 计入
+- **工具调用上下文持久化**：
+  - 创作模式下 AI 的工具调用（id/name/args/result）现在持久化到 `WritingMessage.toolCalls`
+  - 下一轮对话构建 agentHistory 时，自动展开带 toolCalls 的 assistant 消息为 [assistant(tool_calls) + 各 tool 消息]，让模型能看到上一轮的工具调用结果（修复跨轮次工具上下文丢失）
+  - tool 结果超过 1500 字符时自动截断，避免上下文膨胀
+- **灵感工具描述与实际行为一致**：
+  - `create_inspiration` / `update_inspiration` / `delete_inspiration` 工具描述从「仅指令模式可用」更正为「指令模式可用；创作模式开启灵感自由访问后也可用」
+  - 创作区系统提示词中灵感说明同步更新
+
 ## [1.0.1] - 2026-08-08
 
 ### 修复

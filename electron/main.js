@@ -610,8 +610,7 @@ ipcMain.handle('profiles:testConnection', async (event, profileId) => {
 })
 
 // --- 应用信息与更新检查 ---
-// TODO: 开源后替换为实际 GitHub 仓库 owner/repo
-const APP_REPO = 'Vertin/writer-assistant'
+const APP_REPO = 'Vertin-lichen/writer-assistant'
 
 ipcMain.handle('app:getVersion', () => {
   return app.getVersion()

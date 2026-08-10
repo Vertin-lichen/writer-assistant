@@ -13,14 +13,17 @@ interface Props {
   maxContext: number
   /** 完整消息列表（用于实时累加） */
   messages?: { role: string; content: string | null; reasoning_content?: string }[]
+  /** 工具定义 schema（用于计入 tools token，与 API prompt 对齐） */
+  tools?: unknown[]
   /** 是否实时精确计算（默认 true，关闭则用近似估算） */
   precise?: boolean
   onWarn?: (used: number, total: number) => void
 }
 
-export function TokenBar({ fixedTokens = 0, fixedText, inputText, maxContext, messages, precise = true, onWarn }: Props) {
+export function TokenBar({ fixedTokens = 0, fixedText, inputText, maxContext, messages, tools, precise = true, onWarn }: Props) {
   const [inputTokens, setInputTokens] = useState(0)
   const [fixedTextTokens, setFixedTextTokens] = useState(0)
+  const [toolsTokens, setToolsTokens] = useState(0)
   const [msgBreakdown, setMsgBreakdown] = useState<TokenBreakdown>({ input: 0, reasoning: 0, output: 0, total: 0 })
 
   // 固定上下文文本（systemPrompt）防抖计数
@@ -38,6 +41,23 @@ export function TokenBar({ fixedTokens = 0, fixedText, inputText, maxContext, me
     }, 400)
     return () => clearTimeout(t)
   }, [fixedText, precise])
+
+  // 工具 schema token 计数（与 API prompt_tokens 对齐：tools JSON 计入 input）
+  useEffect(() => {
+    if (!tools || tools.length === 0) {
+      setToolsTokens(0)
+      return
+    }
+    const t = setTimeout(async () => {
+      const json = JSON.stringify(tools)
+      if (precise) {
+        setToolsTokens(await countTokens(json))
+      } else {
+        setToolsTokens(estimateApprox(json))
+      }
+    }, 400)
+    return () => clearTimeout(t)
+  }, [tools, precise])
 
   // 输入文本防抖
   useEffect(() => {
@@ -82,7 +102,7 @@ export function TokenBar({ fixedTokens = 0, fixedText, inputText, maxContext, me
     }
   }, [messages, precise])
 
-  const used = fixedTokens + fixedTextTokens + msgBreakdown.total + inputTokens
+  const used = fixedTokens + fixedTextTokens + toolsTokens + msgBreakdown.total + inputTokens
   const percent = Math.min(100, (used / maxContext) * 100)
   const remaining = Math.max(0, maxContext - used)
 
@@ -96,7 +116,7 @@ export function TokenBar({ fixedTokens = 0, fixedText, inputText, maxContext, me
   return (
     <div
       className="flex items-center gap-2 text-xs text-muted-foreground"
-      title={`固定上下文: ${fixedTextTokens.toLocaleString()} / 输入: ${msgBreakdown.input} / 思考: ${msgBreakdown.reasoning} / 输出: ${msgBreakdown.output} / 剩余: ${remaining.toLocaleString()}`}
+      title={`固定上下文: ${fixedTextTokens.toLocaleString()} / 工具: ${toolsTokens.toLocaleString()} / 输入: ${msgBreakdown.input} / 思考: ${msgBreakdown.reasoning} / 输出: ${msgBreakdown.output} / 剩余: ${remaining.toLocaleString()}`}
     >
       {warn ? <AlertTriangle size={12} className="text-yellow-500" /> : <CheckCircle size={12} className="text-green-500" />}
       <span className={warn ? 'text-yellow-600' : ''}>

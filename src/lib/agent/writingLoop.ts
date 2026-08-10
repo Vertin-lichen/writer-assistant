@@ -10,7 +10,7 @@ const MAX_TOOL_ROUNDS = 10
 export interface WritingLoopCallbacks {
   onContent: (fullContent: string) => void
   onReasoning?: (fullReasoning: string) => void
-  onToolCall?: (name: string, args: unknown) => void
+  onToolCall?: (name: string, args: unknown, callId: string) => void
   onToolResult?: (name: string, result: string) => void
   onChapterCreated?: (chapterId: string, title: string) => void
   /** 流式 metrics 回调（用于 UI 展示 tok/s） */
@@ -119,6 +119,7 @@ export async function runWritingLoop(
           tokensPerSecond: tps,
           firstTokenMs: firstTokenMs ?? undefined,
           durationMs: now - reqStart,
+          reasoningTokens: lastUsage?.reasoningTokens,
         })
         lastSampleTime = now
         lastSampleContentLen = content.length
@@ -134,6 +135,7 @@ export async function runWritingLoop(
       completionTokens: lastUsage?.completionTokens ?? 0,
       promptTokens: lastUsage?.promptTokens ?? 0,
       totalTokens: lastUsage?.totalTokens ?? 0,
+      reasoningTokens: lastUsage?.reasoningTokens ?? 0,
       durationMs,
       tokensPerSecond: finalTps,
       firstTokenMs: firstTokenMs ?? undefined,
@@ -165,7 +167,7 @@ export async function runWritingLoop(
       try {
         args = JSON.parse(call.function.arguments || '{}')
       } catch {}
-      cb.onToolCall?.(call.function.name, args)
+      cb.onToolCall?.(call.function.name, args, call.id)
 
       let result: string
       if (useSearch && isSearchTool(call.function.name)) {

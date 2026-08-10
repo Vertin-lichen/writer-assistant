@@ -112,6 +112,7 @@ export function ChatView(props: Props) {
                   messages={tokenMessages}
                   maxContext={resolveActiveProfile(props.settings).model?.maxContext ?? 1_000_000}
                   fixedText={fixedSystemText}
+                  tools={searchOn && searchAvailable ? SEARCH_TOOLS : undefined}
                 />
               )}
             </div>

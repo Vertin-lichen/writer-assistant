@@ -418,7 +418,7 @@ export interface WritingMessage {
   savedChapterId?: string
   /** 该消息是否为系统自动保存的章节 */
   autoSaved?: boolean
-  toolCalls?: { name: string; args: unknown; result: string }[]
+  toolCalls?: { id: string; name: string; args: unknown; result: string }[]
   usage?: {
     promptTokens: number
     completionTokens: number

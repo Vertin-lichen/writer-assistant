@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import {
   ArrowLeft, Send, BookOpen, Maximize2, X, Loader2,
   ChevronDown, ChevronRight, MessageSquare, Gauge,
@@ -22,7 +22,9 @@ import { TokenBar } from '../common/TokenBar'
 import { runWritingLoop } from '@/lib/agent/writingLoop'
 import { buildWritingSystemPrompt } from '@/lib/agent/writingPrompt'
 import { INSPIRATION_TRIGGER_WORDS } from '@/lib/agent/defaultPrompts'
-import { SEARCH_GUIDE_PROMPT } from '@/lib/agent/searchTools'
+import { SEARCH_GUIDE_PROMPT, SEARCH_TOOLS } from '@/lib/agent/searchTools'
+import { STORY_TOOLS } from '@/lib/agent/storyTools'
+import { INSTRUCTION_TOOLS } from '@/lib/agent/instructionTools'
 
 // ===== 成稿判定与标题提取（创作模式系统自动保存）=====
 /** 自动保存最小正文长度（低于此判为讨论，不保存） */
@@ -106,6 +108,8 @@ export function WritingChat({ workspace, novel, settings, onBack }: Props) {
   // 修复 reasoning 闭包陷阱：用 ref 同步最新值
   const streamingReasoningRef = useRef('')
   const streamingContentRef = useRef('')
+  // 收集本轮工具调用（name/args/result），持久化到 WritingMessage，供下一轮 agentHistory 展开回传 API
+  const collectedToolCallsRef = useRef<{ id: string; name: string; args: unknown; result: string }[]>([])
 
   // 加载会话列表 + 章节卡片
   const loadSessions = useCallback(async () => {
@@ -283,6 +287,7 @@ export function WritingChat({ workspace, novel, settings, onBack }: Props) {
     setStreamingReasoning('')
     streamingContentRef.current = ''
     streamingReasoningRef.current = ''
+    collectedToolCallsRef.current = []
     setStreamingMetrics(null)
     setError('')
 
@@ -327,13 +332,41 @@ export function WritingChat({ workspace, novel, settings, onBack }: Props) {
       })
       setCurrentSystemPrompt(sysPrompt)
 
-      const agentHistory: AgentRequestMessage[] = newHistory
-        .filter((m) => m.role === 'user' || m.role === 'assistant')
-        .map((m) => ({
-          role: m.role as 'user' | 'assistant',
-          content: m.content,
-          reasoning_content: m.reasoning,
-        } as AgentRequestMessage))
+      // 构建 agentHistory：展开带 toolCalls 的 assistant 为 [assistant(tool_calls) + 各 tool 消息]，
+      // 让下一轮 API 请求能看到上一轮的工具调用上下文（DeepSeek 工具协议要求 tool_calls 后紧跟 tool 消息）
+      const agentHistory: AgentRequestMessage[] = []
+      for (const m of newHistory) {
+        if (m.role === 'user') {
+          agentHistory.push({ role: 'user', content: m.content })
+        } else if (m.role === 'assistant') {
+          if (m.toolCalls && m.toolCalls.length > 0) {
+            agentHistory.push({
+              role: 'assistant',
+              content: m.content,
+              tool_calls: m.toolCalls.map((t) => ({
+                id: t.id,
+                type: 'function' as const,
+                function: {
+                  name: t.name,
+                  arguments: typeof t.args === 'string' ? t.args : JSON.stringify(t.args ?? {}),
+                },
+              })),
+              reasoning_content: m.reasoning,
+            } as AgentRequestMessage)
+            for (const t of m.toolCalls) {
+              // tool 结果过长时截断，避免上下文膨胀（保留前 1500 字符）
+              const r = t.result.length > 1500 ? t.result.slice(0, 1500) + '\n...（已截断）' : t.result
+              agentHistory.push({ role: 'tool', tool_call_id: t.id, content: r } as AgentRequestMessage)
+            }
+          } else {
+            agentHistory.push({
+              role: 'assistant',
+              content: m.content,
+              reasoning_content: m.reasoning,
+            } as AgentRequestMessage)
+          }
+        }
+      }
 
       let chapterId: string | undefined
       let chapterTitle: string | undefined
@@ -355,8 +388,19 @@ export function WritingChat({ workspace, novel, settings, onBack }: Props) {
             streamingReasoningRef.current = r
             setStreamingReasoning(r)
           },
-          onToolCall: (name, args) => {
+          onToolCall: (name, args, callId) => {
             console.log('[writing] tool call:', name, args)
+            collectedToolCallsRef.current.push({ id: callId, name, args, result: '' })
+          },
+          onToolResult: (name, result) => {
+            // 回填到最近一条同名且 result 为空的记录（同轮内顺序执行，不会错配）
+            const list = collectedToolCallsRef.current
+            for (let i = list.length - 1; i >= 0; i--) {
+              if (list[i].name === name && !list[i].result) {
+                list[i].result = result
+                break
+              }
+            }
           },
           onChapterCreated: (id, title) => {
             chapterId = id
@@ -409,6 +453,7 @@ export function WritingChat({ workspace, novel, settings, onBack }: Props) {
         chapterTitle,
         savedChapterId,
         autoSaved,
+        toolCalls: collectedToolCallsRef.current.length > 0 ? collectedToolCallsRef.current : undefined,
         metrics: finalMetrics,
         timestamp: Date.now(),
       }
@@ -473,6 +518,11 @@ export function WritingChat({ workspace, novel, settings, onBack }: Props) {
     content: m.content,
     reasoning_content: m.reasoning,
   }))
+  // 工具 schema（TokenBar 计入 tools token，与 API prompt 对齐）
+  const activeTools = useMemo(
+    () => [...STORY_TOOLS, ...INSTRUCTION_TOOLS, ...(searchOn && searchAvailable ? SEARCH_TOOLS : [])],
+    [searchOn, searchAvailable],
+  )
 
   return (
     <div className="flex h-full flex-col">
@@ -489,6 +539,7 @@ export function WritingChat({ workspace, novel, settings, onBack }: Props) {
             messages={tokenMessages}
             maxContext={resolveActiveProfile(settings).model?.maxContext ?? 1_000_000}
             fixedText={searchOn && searchAvailable ? currentSystemPrompt + SEARCH_GUIDE_PROMPT : currentSystemPrompt}
+            tools={activeTools}
           />
         </div>
         <div className="flex-1" />

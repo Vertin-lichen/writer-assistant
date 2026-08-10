@@ -145,7 +145,7 @@ export const DEFAULT_WRITING_MODE_GUIDE = `# {{modeLabel}}
 - 小说有「灵感笔记」库：存放未定稿的剧情想法/伏笔/讨论素材。
 - 默认情况下，写正文时不要主动读取灵感（用户未勾选即视为不相关）。
 - 当用户聊到灵感、伏笔、剧情走向、后续剧情，或用 read_inspiration / list_inspirations 查阅时，可以读取并参与讨论。
-- 指令模式下可用 create_inspiration / update_inspiration / delete_inspiration 修改灵感；创作模式下禁止修改灵感。`
+- 指令模式下可用 create_inspiration / update_inspiration / delete_inspiration 修改灵感；创作模式下默认禁止修改灵感，但用户在设置中开启「灵感自由访问」后，创作模式同样允许使用这三个工具修改灵感。`
 
 /** 8. 诊断模式系统提示词（新增） */
 export const DEFAULT_DIAGNOSTIC_SYSTEM_PROMPT = `你是作家助手的诊断助手。你可以读取应用状态、检查数据完整性、修复已知问题。

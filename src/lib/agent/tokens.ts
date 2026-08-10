@@ -44,8 +44,13 @@ export async function countMessagesTokens(
       } else if (m.role === 'assistant') {
         output += estimateApprox(c)
         if (m.reasoning_content) reasoning += estimateApprox(m.reasoning_content)
+        // tool_calls JSON 计入 output（与服务端 tokens.js 对齐）
+        if (m.tool_calls) {
+          for (const tc of m.tool_calls) output += estimateApprox(JSON.stringify(tc))
+        }
       } else if (m.role === 'tool') {
-        output += estimateApprox(c)
+        // tool 结果计入 input（与服务端 tokens.js 对齐：prompt = system + user + tool）
+        input += estimateApprox(c)
       }
     }
     return { input, reasoning, output, total: input + reasoning + output }

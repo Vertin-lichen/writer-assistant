@@ -255,7 +255,7 @@ export const INSTRUCTION_TOOLS: ToolDefinition[] = [
     type: 'function',
     function: {
       name: 'create_inspiration',
-      description: '创建一条灵感笔记（未定稿的剧情想法/伏笔/讨论素材）。仅指令模式可用。创建前可先 list_inspirations 查重',
+      description: '创建一条灵感笔记（未定稿的剧情想法/伏笔/讨论素材）。指令模式可用；创作模式开启「灵感自由访问」后也可用。创建前可先 list_inspirations 查重',
       parameters: {
         type: 'object',
         properties: {
@@ -272,7 +272,7 @@ export const INSTRUCTION_TOOLS: ToolDefinition[] = [
     type: 'function',
     function: {
       name: 'update_inspiration',
-      description: '更新一条灵感笔记的标题/内容/标签。仅指令模式可用',
+      description: '更新一条灵感笔记的标题/内容/标签。指令模式可用；创作模式开启「灵感自由访问」后也可用',
       parameters: {
         type: 'object',
         properties: {
@@ -290,7 +290,7 @@ export const INSTRUCTION_TOOLS: ToolDefinition[] = [
     type: 'function',
     function: {
       name: 'delete_inspiration',
-      description: '删除一条灵感笔记（废弃/已落地时调用）。仅指令模式可用',
+      description: '删除一条灵感笔记（废弃/已落地时调用）。指令模式可用；创作模式开启「灵感自由访问」后也可用',
       parameters: {
         type: 'object',
         properties: {
