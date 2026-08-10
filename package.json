@@ -1,6 +1,6 @@
 {
   "name": "writer-assistant",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "作家助手 - AI 对话与小说创作桌面版 (Writer's Assistant)",
   "license": "MIT",
   "main": "electron/main.js",
@@ -48,7 +48,7 @@
     "productName": "作家助手",
     "copyright": "Copyright © 2026 作家助手",
     "directories": {
-      "output": "release-v1.0.2"
+      "output": "release-v1.0.3"
     },
     "files": [
       "dist/**/*",
