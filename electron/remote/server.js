@@ -378,15 +378,31 @@ async function handleRequest(req, res) {
 <html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>作家助手远程服务</title>
 <style>body{font-family:sans-serif;max-width:600px;margin:80px auto;padding:20px;text-align:center}
-.ok{color:#0F6E56}.warn{color:#BA7517}</style></head>
+.ok{color:#0F6E56}.warn{color:#BA7517}a{color:#534AB7;font-size:18px}</style></head>
 <body><h1>作家助手远程服务</h1>
 <p>服务状态：<span class="ok">运行中</span></p>
 <p>设备 ID：<code>${cfg.deviceId}</code></p>
 <p>已配对：<span class="${cfg.hasToken ? 'ok' : 'warn'}">${cfg.hasToken ? '是' : '否'}</span></p>
-<hr><p style="color:#888;font-size:13px">手机端请打开测试页 index.html 进行配对连接<br>API 端点：/api/health /api/pair /api/chat</p>
+<hr><p><a href="/test">打开手机测试页 →</a></p>
+<p style="color:#888;font-size:13px">API：/api/health /api/pair /api/chat</p>
 </body></html>`
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', ...CORS_HEADERS })
     res.end(html)
+    return
+  }
+
+  // 测试页（手机浏览器直接访问 /test 即可使用）
+  if (req.method === 'GET' && pathname === '/test') {
+    const fs = require('fs')
+    const path = require('path')
+    const filePath = path.join(__dirname, 'mobile-test', 'index.html')
+    try {
+      const content = fs.readFileSync(filePath, 'utf-8')
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', ...CORS_HEADERS })
+      res.end(content)
+    } catch {
+      sendJson(res, 500, { error: '测试页文件未找到: ' + filePath })
+    }
     return
   }
 
