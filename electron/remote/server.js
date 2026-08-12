@@ -1,0 +1,429 @@
+/**
+ * 本地 HTTP + SSE Server（M1 同 Wi-Fi 直连模式）
+ *
+ * 监听 0.0.0.0:17530，提供：
+ * - GET  /api/health            健康检查（无需鉴权）
+ * - POST /api/pair              配对码 → Token
+ * - GET  /api/workspaces        工作区列表
+ * - GET  /api/novels            小说列表
+ * - GET  /api/chapters/:novelId 章节列表
+ * - GET  /api/chapter/:id       单章完整
+ * - GET  /api/cards/:wsId       卡片列表
+ * - GET  /api/inspirations/:novelId 灵感列表
+ * - POST /api/chat              SSE 流式对话
+ *
+ * 鉴权：Authorization: Bearer <token>（/api/health 和 /api/pair 豁免）
+ */
+
+const http = require('http')
+const { URL } = require('url')
+const { store } = require('../store')
+const {
+  listChapters, getChapter, getAllChapters,
+} = require('../repo/chapters')
+const { listStoryCards } = require('../repo/storyCards')
+const { listInspirations, getInspiration } = require('../repo/inspirations')
+const { listSessionsByNovel } = require('../repo/sessions')
+const {
+  createPairCode, validatePairCode, consumePairCode, recordPairAttempt,
+  issueToken, validateToken, getToken, ensureDeviceId, getRemoteConfig,
+} = require('./auth')
+const { EventType, SeqCounter, createEvent, serializeEvent } = require('./wsProtocol')
+
+const PORT = 17530
+const CORS_HEADERS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+}
+
+// ===== 鉴权 =====
+
+function extractToken(req) {
+  const auth = req.headers['authorization'] || ''
+  if (auth.startsWith('Bearer ')) return auth.slice(7).trim()
+  return null
+}
+
+function requireAuth(req, res) {
+  const token = extractToken(req)
+  if (!token || !validateToken(token)) {
+    res.writeHead(401, { 'Content-Type': 'application/json', ...CORS_HEADERS })
+    res.end(JSON.stringify({ error: '未授权或 token 失效' }))
+    return false
+  }
+  return true
+}
+
+// ===== 路由处理 =====
+
+function sendJson(res, status, data) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS })
+  res.end(JSON.stringify(data))
+}
+
+function parseBody(req) {
+  return new Promise((resolve, reject) => {
+    let raw = ''
+    req.on('data', (chunk) => { raw += chunk })
+    req.on('end', () => {
+      try {
+        resolve(raw ? JSON.parse(raw) : {})
+      } catch (e) {
+        reject(e)
+      }
+    })
+    req.on('error', reject)
+  })
+}
+
+// ===== 只读数据端点 =====
+
+function handleDataRoutes(req, res, pathname) {
+  // GET /api/workspaces
+  if (req.method === 'GET' && pathname === '/api/workspaces') {
+    return sendJson(res, 200, store.get('workspaces', []))
+  }
+
+  // GET /api/novels?workspaceId=xxx
+  if (req.method === 'GET' && pathname === '/api/novels') {
+    const url = new URL(req.url, `http://localhost:${PORT}`)
+    const wsId = url.searchParams.get('workspaceId')
+    const novels = store.get('novels', [])
+    const filtered = wsId ? novels.filter((n) => (n.workspaceId || 'ws_default') === wsId) : novels
+    return sendJson(res, 200, filtered)
+  }
+
+  // GET /api/chapters/:novelId
+  const chaptersMatch = pathname.match(/^\/api\/chapters\/([^/]+)$/)
+  if (req.method === 'GET' && chaptersMatch) {
+    return sendJson(res, 200, listChapters(chaptersMatch[1]))
+  }
+
+  // GET /api/chapter/:id（单章完整含正文）
+  const chapterMatch = pathname.match(/^\/api\/chapter\/([^/]+)$/)
+  if (req.method === 'GET' && chapterMatch) {
+    const ch = getChapter(chapterMatch[1])
+    if (!ch) return sendJson(res, 404, { error: '章节不存在' })
+    return sendJson(res, 200, ch)
+  }
+
+  // GET /api/cards/:workspaceId?type=xxx
+  const cardsMatch = pathname.match(/^\/api\/cards\/([^/]+)$/)
+  if (req.method === 'GET' && cardsMatch) {
+    const url = new URL(req.url, `http://localhost:${PORT}`)
+    const type = url.searchParams.get('type') || undefined
+    return sendJson(res, 200, listStoryCards(cardsMatch[1], type))
+  }
+
+  // GET /api/inspirations/:novelId
+  const inspMatch = pathname.match(/^\/api\/inspirations\/([^/]+)$/)
+  if (req.method === 'GET' && inspMatch) {
+    return sendJson(res, 200, listInspirations(inspMatch[1]))
+  }
+
+  // GET /api/sessions/:novelId
+  const sessMatch = pathname.match(/^\/api\/sessions\/([^/]+)$/)
+  if (req.method === 'GET' && sessMatch) {
+    return sendJson(res, 200, listSessionsByNovel(sessMatch[1]))
+  }
+
+  // GET /api/settings（脱敏，不含 apiKey）
+  if (req.method === 'GET' && pathname === '/api/settings') {
+    const s = store.get('settings', {})
+    return sendJson(res, 200, {
+      model: s.model,
+      responseMode: s.responseMode,
+      searchEnabled: s.searchEnabled,
+      systemPrompt: s.systemPrompt ? '(已配置)' : '(未配置)',
+    })
+  }
+
+  return false
+}
+
+// ===== 配对端点 =====
+
+async function handlePair(req, res, pathname) {
+  // POST /api/pair { code } → { token, deviceId }
+  if (req.method === 'POST' && pathname === '/api/pair') {
+    const body = await parseBody(req)
+    const code = String(body.code || '').trim()
+    if (!code) return sendJson(res, 400, { error: '请输入配对码' })
+
+    if (!validatePairCode(code)) {
+      recordPairAttempt()
+      return sendJson(res, 401, { error: '配对码无效或已过期' })
+    }
+
+    const deviceId = consumePairCode(code)
+    if (!deviceId) return sendJson(res, 401, { error: '配对码消费失败' })
+
+    const token = issueToken(deviceId)
+    return sendJson(res, 200, { token, deviceId, expiresIn: 90 * 24 * 60 * 60 })
+  }
+
+  return false
+}
+
+// ===== SSE 流式对话 =====
+
+/**
+ * 从 settings + active profile 解析连接信息（主进程版，简化版无 failover）
+ */
+function resolveConnection() {
+  const s = store.get('settings', {})
+  const profiles = s.apiProfiles || []
+  const active = profiles.find((p) => p.id === s.activeProfileId) || profiles[0]
+  if (!active) {
+    return {
+      baseUrl: s.baseUrl || 'https://api.deepseek.com/v1',
+      apiKey: s.apiKey,
+      model: s.model || 'deepseek-v4-flash',
+      provider: 'deepseek',
+      systemPrompt: s.systemPrompt || '你是一个有帮助的AI助手。',
+    }
+  }
+  return {
+    baseUrl: active.baseUrl,
+    apiKey: active.apiKey,
+    model: active.activeModelId || s.model,
+    provider: active.provider,
+    systemPrompt: s.systemPrompt || '你是一个有帮助的AI助手。',
+  }
+}
+
+/**
+ * 按思考协议构造 thinking 参数（与 api.ts buildThinkingParamsByProfile 对齐）
+ */
+function buildThinkingParams(provider, model, mode) {
+  if (mode === 'fast') return {}
+  // DeepSeek 官方
+  if (provider === 'deepseek') {
+    return { thinking: { type: 'enabled' }, reasoning_effort: mode === 'deep_think' ? 'max' : 'high' }
+  }
+  // 硅基流动
+  if (provider === 'siliconflow') {
+    if (/DeepSeek-V4/i.test(model)) return { enable_thinking: true, reasoning_effort: mode === 'deep_think' ? 'max' : 'high' }
+    if (/GLM|Qwen/i.test(model)) return { enable_thinking: true }
+    return {}
+  }
+  return {}
+}
+
+/**
+ * POST /api/chat { text, history? } → SSE 流式
+ *
+ * SSE 事件格式：
+ * data: {"type":"chat_chunk","seq":1,"sessionId":"xxx","data":{"content":"增量文本"}}
+ * data: {"type":"chat_done","seq":N,"data":{"finalContent":"..."}}
+ */
+async function handleChat(req, res) {
+  const body = await parseBody(req)
+  const text = String(body.text || '').trim()
+  if (!text) return sendJson(res, 400, { error: '消息不能为空' })
+
+  const conn = resolveConnection()
+  if (!conn.apiKey) return sendJson(res, 500, { error: '未配置 API Key，请在电脑端设置' })
+
+  // 构造 SSE 响应
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-cache',
+    'Connection': 'keep-alive',
+    ...CORS_HEADERS,
+  })
+
+  const sessionId = `chat_${Date.now()}`
+  const seq = new SeqCounter()
+
+  const send = (type, data) => {
+    res.write(`data: ${serializeEvent(createEvent(type, sessionId, data, seq.next()))}\n\n`)
+  }
+
+  send(EventType.STATUS, { code: 'connected', message: '已连接电脑端' })
+
+  // 构造 LLM 请求
+  const mode = store.get('settings', {}).responseMode || 'fast'
+  const history = Array.isArray(body.history) ? body.history : []
+  const messages = [
+    { role: 'system', content: conn.systemPrompt },
+    ...history.map((m) => ({ role: m.role, content: m.content })),
+    { role: 'user', content: text },
+  ]
+
+  const requestBody = {
+    model: conn.model,
+    messages,
+    max_tokens: store.get('settings', {}).maxTokens || 4096,
+    stream: true,
+    stream_options: { include_usage: true },
+    ...buildThinkingParams(conn.provider, conn.model, mode),
+  }
+
+  const url = (conn.baseUrl || '').replace(/\/+$/, '') + '/chat/completions'
+
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${conn.apiKey}`,
+        'Content-Type': 'application/json',
+        'Accept': 'text/event-stream',
+      },
+      body: JSON.stringify(requestBody),
+    })
+
+    if (!response.ok) {
+      const errText = await response.text()
+      send(EventType.ERROR, { message: `API 请求失败 (${response.status}): ${errText.slice(0, 500)}`, code: 'API_ERROR' })
+      send(EventType.CHAT_DONE, { finalContent: '' })
+      res.end()
+      return
+    }
+
+    if (!response.body) {
+      send(EventType.ERROR, { message: '响应体为空', code: 'EMPTY_BODY' })
+      send(EventType.CHAT_DONE, { finalContent: '' })
+      res.end()
+      return
+    }
+
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    let fullContent = ''
+    let fullReasoning = ''
+
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+
+      buffer += decoder.decode(value, { stream: true })
+      const lines = buffer.split('\n')
+      buffer = lines.pop() || ''
+
+      for (const line of lines) {
+        const trimmed = line.trim()
+        if (!trimmed || trimmed.startsWith(':') || !trimmed.startsWith('data:')) continue
+
+        const data = trimmed.slice(5).trim()
+        if (data === '[DONE]') continue
+
+        try {
+          const chunk = JSON.parse(data)
+          const delta = chunk.choices?.[0]?.delta
+
+          if (delta?.content) {
+            fullContent += delta.content
+            send(EventType.CHAT_CHUNK, { content: delta.content })
+          }
+          if (delta?.reasoning_content) {
+            fullReasoning += delta.reasoning_content
+            send(EventType.REASONING_CHUNK, { content: delta.reasoning_content })
+          }
+
+          if (chunk.usage) {
+            send(EventType.METRICS, {
+              promptTokens: chunk.usage.prompt_tokens,
+              completionTokens: chunk.usage.completion_tokens,
+              totalTokens: chunk.usage.total_tokens,
+              reasoningTokens: chunk.usage.completion_tokens_details?.reasoning_tokens,
+            })
+          }
+        } catch {
+          // skip unparseable lines
+        }
+      }
+    }
+
+    send(EventType.CHAT_DONE, { finalContent: fullContent })
+  } catch (err) {
+    send(EventType.ERROR, { message: err.message || '请求失败', code: 'NETWORK_ERROR' })
+    send(EventType.CHAT_DONE, { finalContent: '' })
+  } finally {
+    res.end()
+  }
+}
+
+// ===== 主请求处理 =====
+
+async function handleRequest(req, res) {
+  // CORS 预检
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204, CORS_HEADERS)
+    res.end()
+    return
+  }
+
+  const url = new URL(req.url, `http://localhost:${PORT}`)
+  const pathname = url.pathname
+
+  // 健康检查（无需鉴权）
+  if (req.method === 'GET' && pathname === '/api/health') {
+    return sendJson(res, 200, {
+      ok: true,
+      service: 'writer-assistant-remote',
+      version: '1.0',
+      deviceId: ensureDeviceId(),
+      hasToken: !!getToken(),
+      config: getRemoteConfig(),
+    })
+  }
+
+  // 配对端点（无需鉴权）
+  const pairResult = await handlePair(req, res, pathname)
+  if (pairResult !== false) return
+
+  // 以下端点需要鉴权
+  if (!requireAuth(req, res)) return
+
+  // SSE 流式对话
+  if (req.method === 'POST' && pathname === '/api/chat') {
+    return await handleChat(req, res)
+  }
+
+  // 只读数据端点
+  const dataResult = handleDataRoutes(req, res, pathname)
+  if (dataResult !== false) return
+
+  // 404
+  sendJson(res, 404, { error: `未知端点: ${req.method} ${pathname}` })
+}
+
+// ===== 启动 server =====
+
+let _server = null
+
+function startLocalServer() {
+  if (_server) return _server
+
+  _server = http.createServer((req, res) => {
+    handleRequest(req, res).catch((err) => {
+      console.error('[remote-server] error:', err)
+      if (!res.headersSent) {
+        sendJson(res, 500, { error: err.message || '服务器内部错误' })
+      }
+    })
+  })
+
+  _server.listen(PORT, '0.0.0.0', () => {
+    const addr = _server.address()
+    console.log(`[remote-server] listening on 0.0.0.0:${PORT} (M1 同 Wi-Fi 直连)`)
+  })
+
+  _server.on('error', (err) => {
+    console.error('[remote-server] listen error:', err)
+  })
+
+  return _server
+}
+
+function stopLocalServer() {
+  if (_server) {
+    _server.close()
+    _server = null
+  }
+}
+
+module.exports = { startLocalServer, stopLocalServer, PORT }
