@@ -175,4 +175,10 @@ contextBridge.exposeInMainWorld('api', {
     fetch: (payload) => ipcRenderer.invoke('searchTools:fetch', payload),
     test: (apiKey) => ipcRenderer.invoke('searchTools:test', apiKey),
   },
+  // 远程访问（手机 PWA 连接用）
+  remote: {
+    generatePairCode: () => ipcRenderer.invoke('remote:generatePairCode'),
+    getStatus: () => ipcRenderer.invoke('remote:getStatus'),
+    revoke: () => ipcRenderer.invoke('remote:revoke'),
+  },
 })

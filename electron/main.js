@@ -15,6 +15,8 @@ const { registerSessionIpc } = require('./repo/sessions')
 const { registerTokensIpc } = require('./repo/tokens')
 const { registerSearchToolsIpc } = require('./repo/searchTools')
 const { initLogSystem, registerAgentLogsIpc } = require('./repo/agentLogs')
+const { startLocalServer } = require('./remote/server')
+const { createPairCode, getToken, revokeToken, getRemoteConfig } = require('./remote/auth')
 
 let mainWindow = null
 
@@ -66,6 +68,13 @@ app.whenReady().then(() => {
   registerInspirationIpc(ipcMain)
   createWindow()
   registerImportIpc(ipcMain, dialog, mainWindow)
+  // 远程访问：启动本地 HTTP+SSE server（M1 同 Wi-Fi 直连，手机浏览器可访问）
+  startLocalServer()
+
+  // 远程访问：IPC 供桌面端 UI 调用
+  ipcMain.handle('remote:generatePairCode', () => createPairCode())
+  ipcMain.handle('remote:getStatus', () => getRemoteConfig())
+  ipcMain.handle('remote:revoke', () => { revokeToken(); return true })
   // 章节变更 → 广播到渲染端（小说列表自动刷新）
   setChapterBroadcast(() => {
     if (mainWindow && !mainWindow.isDestroyed()) {
