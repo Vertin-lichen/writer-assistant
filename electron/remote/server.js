@@ -371,6 +371,25 @@ async function handleRequest(req, res) {
     })
   }
 
+  // 根路径返回状态页（方便浏览器直接访问查看服务状态）
+  if (req.method === 'GET' && (pathname === '/' || pathname === '/index.html')) {
+    const cfg = getRemoteConfig()
+    const html = `<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>作家助手远程服务</title>
+<style>body{font-family:sans-serif;max-width:600px;margin:80px auto;padding:20px;text-align:center}
+.ok{color:#0F6E56}.warn{color:#BA7517}</style></head>
+<body><h1>作家助手远程服务</h1>
+<p>服务状态：<span class="ok">运行中</span></p>
+<p>设备 ID：<code>${cfg.deviceId}</code></p>
+<p>已配对：<span class="${cfg.hasToken ? 'ok' : 'warn'}">${cfg.hasToken ? '是' : '否'}</span></p>
+<hr><p style="color:#888;font-size:13px">手机端请打开测试页 index.html 进行配对连接<br>API 端点：/api/health /api/pair /api/chat</p>
+</body></html>`
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', ...CORS_HEADERS })
+    res.end(html)
+    return
+  }
+
   // 配对端点（无需鉴权）
   const pairResult = await handlePair(req, res, pathname)
   if (pairResult !== false) return

@@ -44,9 +44,26 @@ function createWindow() {
   const isDev = !app.isPackaged
   if (isDev) {
     mainWindow.loadURL('http://localhost:5173')
+    // 开发模式自动打开 DevTools（detach 模式，独立窗口）
+    mainWindow.webContents.once('dom-ready', () => {
+      mainWindow.webContents.openDevTools({ mode: 'detach' })
+    })
   } else {
     mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'))
   }
+
+  // F12 切换 DevTools（开发和生产都可用）
+  mainWindow.webContents.on('before-input-event', (event, input) => {
+    if (input.key === 'F12' && input.type === 'keyDown') {
+      mainWindow.webContents.toggleDevTools()
+      event.preventDefault()
+    }
+    // Ctrl+Shift+I 也触发（兼容习惯）
+    if (input.key === 'I' && input.control && input.shift && input.type === 'keyDown') {
+      mainWindow.webContents.toggleDevTools()
+      event.preventDefault()
+    }
+  })
 }
 
 app.whenReady().then(() => {
