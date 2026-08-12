@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>作家助手 · 手机测试</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #f5f5f5; height: 100vh; display: flex; flex-direction: column; }
+    .header { background: #534AB7; color: white; padding: 12px 16px; font-size: 16px; font-weight: 500; display: flex; justify-content: space-between; align-items: center; }
+    .status { font-size: 12px; opacity: 0.8; }
+    .pair-section { padding: 16px; background: white; border-bottom: 1px solid #e0e0e0; }
+    .pair-section input { width: 100%; padding: 10px; border: 1px solid #d0d0d0; border-radius: 8px; font-size: 16px; margin-bottom: 8px; }
+    .pair-section button { width: 100%; padding: 12px; background: #534AB7; color: white; border: none; border-radius: 8px; font-size: 16px; cursor: pointer; }
+    .pair-section button:disabled { background: #ccc; }
+    .chat-area { flex: 1; overflow-y: auto; padding: 16px; }
+    .msg { margin-bottom: 12px; max-width: 85%; padding: 10px 14px; border-radius: 12px; font-size: 15px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; }
+    .msg.user { background: #534AB7; color: white; margin-left: auto; }
+    .msg.ai { background: white; color: #333; }
+    .msg.system { background: #fff3cd; color: #856404; font-size: 13px; text-align: center; max-width: 100%; }
+    .input-area { padding: 12px; background: white; border-top: 1px solid #e0e0e0; display: flex; gap: 8px; }
+    .input-area textarea { flex: 1; padding: 10px; border: 1px solid #d0d0d0; border-radius: 8px; font-size: 16px; resize: none; height: 44px; max-height: 120px; }
+    .input-area button { padding: 10px 20px; background: #534AB7; color: white; border: none; border-radius: 8px; font-size: 16px; cursor: pointer; white-space: nowrap; }
+    .input-area button:disabled { background: #ccc; }
+    .hidden { display: none; }
+    .reasoning { color: #888; font-size: 13px; font-style: italic; margin-bottom: 4px; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <span>作家助手</span>
+    <span class="status" id="status">未连接</span>
+  </div>
+
+  <!-- 配对区 -->
+  <div class="pair-section" id="pairSection">
+    <input type="text" id="serverUrl" placeholder="电脑端地址（如 192.168.1.100:17530）" value="">
+    <input type="text" id="pairCode" placeholder="配对码（6位数字）" inputmode="numeric" maxlength="6">
+    <button id="pairBtn" onclick="doPair()">配对连接</button>
+  </div>
+
+  <!-- 对话区 -->
+  <div class="chat-area" id="chatArea"></div>
+
+  <!-- 输入区 -->
+  <div class="input-area hidden" id="inputArea">
+    <textarea id="msgInput" placeholder="输入消息..." rows="1" onkeydown="if(event.keyCode===13&&!event.shiftKey){event.preventDefault();sendMessage()}"></textarea>
+    <button id="sendBtn" onclick="sendMessage()">发送</button>
+  </div>
+
+<script>
+let token = null;
+let serverUrl = null;
+
+// 从本地存储恢复 token
+try {
+  token = localStorage.getItem('wa_token');
+  serverUrl = localStorage.getItem('wa_server');
+} catch(e) {}
+
+if (token && serverUrl) {
+  // 已配对，直接验证
+  checkHealth();
+} else {
+  document.getElementById('status').textContent = '请配对';
+}
+
+async function checkHealth() {
+  try {
+    const resp = await fetch(`http://${serverUrl}/api/health`);
+    const data = await resp.json();
+    if (data.ok) {
+      document.getElementById('status').textContent = '已连接';
+      document.getElementById('pairSection').classList.add('hidden');
+      document.getElementById('inputArea').classList.remove('hidden');
+      addSystemMsg('已连接电脑端，可以开始对话');
+    } else {
+      throw new Error('健康检查失败');
+    }
+  } catch(e) {
+    document.getElementById('status').textContent = '连接失败';
+    token = null;
+    try { localStorage.removeItem('wa_token'); } catch(e) {}
+    document.getElementById('pairSection').classList.remove('hidden');
+    document.getElementById('inputArea').classList.add('hidden');
+  }
+}
+
+async function doPair() {
+  const url = document.getElementById('serverUrl').value.trim();
+  const code = document.getElementById('pairCode').value.trim();
+  if (!url || !code) { alert('请填写地址和配对码'); return; }
+
+  document.getElementById('pairBtn').disabled = true;
+  document.getElementById('pairBtn').textContent = '配对中...';
+
+  try {
+    const resp = await fetch(`http://${url}/api/pair`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code }),
+    });
+    const data = await resp.json();
+    if (resp.ok && data.token) {
+      token = data.token;
+      serverUrl = url;
+      try {
+        localStorage.setItem('wa_token', token);
+        localStorage.setItem('wa_server', serverUrl);
+      } catch(e) {}
+      document.getElementById('status').textContent = '已连接';
+      document.getElementById('pairSection').classList.add('hidden');
+      document.getElementById('inputArea').classList.remove('hidden');
+      addSystemMsg('配对成功，可以开始对话');
+    } else {
+      alert(data.error || '配对失败');
+    }
+  } catch(e) {
+    alert('连接失败：' + e.message);
+  } finally {
+    document.getElementById('pairBtn').disabled = false;
+    document.getElementById('pairBtn').textContent = '配对连接';
+  }
+}
+
+let isStreaming = false;
+
+async function sendMessage() {
+  const input = document.getElementById('msgInput');
+  const text = input.value.trim();
+  if (!text || isStreaming) return;
+
+  input.value = '';
+  addUserMsg(text);
+
+  isStreaming = true;
+  document.getElementById('sendBtn').disabled = true;
+  document.getElementById('sendBtn').textContent = '...';
+
+  const aiMsgEl = addAiMsg('');
+
+  try {
+    const resp = await fetch(`http://${serverUrl}/api/chat`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${token}`,
+      },
+      body: JSON.stringify({ text }),
+    });
+
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({ error: '请求失败' }));
+      aiMsgEl.textContent = '错误：' + (err.error || resp.status);
+      return;
+    }
+
+    // 读取 SSE 流
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let fullContent = '';
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed || !trimmed.startsWith('data:')) continue;
+        const jsonStr = trimmed.slice(5).trim();
+        try {
+          const evt = JSON.parse(jsonStr);
+          if (evt.type === 'chat_chunk' && evt.data.content) {
+            fullContent += evt.data.content;
+            aiMsgEl.textContent = fullContent;
+          } else if (evt.type === 'chat_done') {
+            if (evt.data.finalContent) {
+              aiMsgEl.textContent = evt.data.finalContent;
+            }
+          } else if (evt.type === 'error') {
+            aiMsgEl.textContent = '错误：' + (evt.data.message || '未知错误');
+          }
+        } catch(e) {}
+      }
+    }
+  } catch(e) {
+    aiMsgEl.textContent = '网络错误：' + e.message;
+  } finally {
+    isStreaming = false;
+    document.getElementById('sendBtn').disabled = false;
+    document.getElementById('sendBtn').textContent = '发送';
+  }
+}
+
+function addUserMsg(text) {
+  const el = document.createElement('div');
+  el.className = 'msg user';
+  el.textContent = text;
+  document.getElementById('chatArea').appendChild(el);
+  scrollToBottom();
+}
+
+function addAiMsg(text) {
+  const el = document.createElement('div');
+  el.className = 'msg ai';
+  el.textContent = text;
+  document.getElementById('chatArea').appendChild(el);
+  scrollToBottom();
+  return el;
+}
+
+function addSystemMsg(text) {
+  const el = document.createElement('div');
+  el.className = 'msg system';
+  el.textContent = text;
+  document.getElementById('chatArea').appendChild(el);
+  scrollToBottom();
+}
+
+function scrollToBottom() {
+  const area = document.getElementById('chatArea');
+  area.scrollTop = area.scrollHeight;
+}
+</script>
+</body>
+</html>
