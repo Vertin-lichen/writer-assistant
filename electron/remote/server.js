@@ -128,6 +128,25 @@ function handleDataRoutes(req, res, pathname) {
     return sendJson(res, 200, listSessionsByNovel(sessMatch[1]))
   }
 
+  // GET /api/conversations（对话列表，按当前工作区过滤）
+  if (req.method === 'GET' && pathname === '/api/conversations') {
+    const s = store.get('settings', {})
+    const wsId = s.currentWorkspaceId || 'ws_default'
+    const convs = store.get('conversations', [])
+      .filter((c) => (c.workspaceId || 'ws_default') === wsId)
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+    return sendJson(res, 200, convs)
+  }
+
+  // GET /api/messages/:conversationId（消息列表）
+  const msgsMatch = pathname.match(/^\/api\/messages\/([^/]+)$/)
+  if (req.method === 'GET' && msgsMatch) {
+    const msgs = store.get('messages', [])
+      .filter((m) => m.conversationId === msgsMatch[1])
+      .sort((a, b) => a.timestamp - b.timestamp)
+    return sendJson(res, 200, msgs)
+  }
+
   // GET /api/settings（脱敏，不含 apiKey）
   if (req.method === 'GET' && pathname === '/api/settings') {
     const s = store.get('settings', {})
@@ -135,6 +154,7 @@ function handleDataRoutes(req, res, pathname) {
       model: s.model,
       responseMode: s.responseMode,
       searchEnabled: s.searchEnabled,
+      inspirationFreeAccess: s.inspirationFreeAccess,
       systemPrompt: s.systemPrompt ? '(已配置)' : '(未配置)',
     })
   }
@@ -245,7 +265,23 @@ async function handleChat(req, res) {
 
   // 构造 LLM 请求
   const mode = store.get('settings', {}).responseMode || 'fast'
-  const history = Array.isArray(body.history) ? body.history : []
+
+  // 加载历史消息：优先从 conversationId 加载（与桌面端对话同步），其次用 body.history
+  let history = []
+  if (body.conversationId) {
+    const dbMsgs = store.get('messages', [])
+      .filter((m) => m.conversationId === body.conversationId)
+      .sort((a, b) => a.timestamp - b.timestamp)
+    history = dbMsgs.map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.content || '' }))
+  } else if (Array.isArray(body.history)) {
+    history = body.history
+  }
+
+  // 远程访问默认开启联网检索和灵感自由访问（可被请求体覆盖）
+  // 当前为配置层，实际工具循环功能等 P5 实现
+  const searchEnabled = body.searchEnabled !== undefined ? body.searchEnabled : true
+  const inspirationFreeAccess = body.inspirationFreeAccess !== undefined ? body.inspirationFreeAccess : true
+
   const messages = [
     { role: 'system', content: conn.systemPrompt },
     ...history.map((m) => ({ role: m.role, content: m.content })),
