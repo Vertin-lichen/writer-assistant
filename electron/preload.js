@@ -131,6 +131,12 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.on('chapters:changed', listener)
     return () => ipcRenderer.removeListener('chapters:changed', listener)
   },
+  // 创作会话变更订阅（双端实时同步：桌面 WritingChat 自动刷新）
+  onSessionsChanged: (cb) => {
+    const listener = (event, novelId) => cb(novelId)
+    ipcRenderer.on('sessions:changed', listener)
+    return () => ipcRenderer.removeListener('sessions:changed', listener)
+  },
   // 创作会话持久化（多会话模型）
   sessions: {
     listByNovel: (novelId) => ipcRenderer.invoke('sessions:listByNovel', novelId),

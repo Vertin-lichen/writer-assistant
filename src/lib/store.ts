@@ -142,6 +142,7 @@ declare global {
         search: (workspaceId: string, keyword?: string) => Promise<InspirationNote[]>
       }
       onChaptersChanged: (cb: () => void) => () => void
+      onSessionsChanged: (cb: (novelId?: string) => void) => () => void
       sessions: {
         listByNovel: (novelId: string) => Promise<WritingChatData[]>
         create: (payload: { novelId: string; workspaceId: string; title?: string; type?: 'writing' | 'instruction' }) => Promise<WritingChatData>

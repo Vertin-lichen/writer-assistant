@@ -24,7 +24,7 @@ const {
   listChapters, getChapter, getAllChapters,
 } = require('../repo/chapters')
 const { listStoryCards } = require('../repo/storyCards')
-const { listInspirations, getInspiration } = require('../repo/inspirations')
+const { listInspirations, getInspiration, createInspiration, updateInspiration } = require('../repo/inspirations')
 const { listSessionsByNovel } = require('../repo/sessions')
 const {
   createPairCode, validatePairCode, consumePairCode, recordPairAttempt,
@@ -118,10 +118,18 @@ function handleDataRoutes(req, res, pathname) {
     return sendJson(res, 200, listStoryCards(cardsMatch[1], type))
   }
 
-  // GET /api/inspirations/:novelId
+  // GET /api/inspirations/:novelId（列表，不含正文）
   const inspMatch = pathname.match(/^\/api\/inspirations\/([^/]+)$/)
   if (req.method === 'GET' && inspMatch) {
     return sendJson(res, 200, listInspirations(inspMatch[1]))
+  }
+
+  // GET /api/inspiration/:id（单条含正文）
+  const inspOne = pathname.match(/^\/api\/inspiration\/([^/]+)$/)
+  if (req.method === 'GET' && inspOne) {
+    const n = getInspiration(inspOne[1])
+    if (!n) return sendJson(res, 404, { error: '灵感不存在' })
+    return sendJson(res, 200, n)
   }
 
   // GET /api/sessions/:novelId
@@ -550,6 +558,22 @@ async function handleRequest(req, res) {
   if (req.method === 'POST' && pathname === '/api/writing') {
     const body = await parseBody(req)
     return await handleWriting(req, res, body)
+  }
+
+  // 新建灵感笔记 { novelId, workspaceId, title, tags?, content?, pinned? }
+  if (req.method === 'POST' && pathname === '/api/inspiration') {
+    const b = await parseBody(req)
+    if (!b.novelId) return sendJson(res, 400, { error: '缺少 novelId' })
+    return sendJson(res, 200, createInspiration(b))
+  }
+
+  // 更新灵感笔记 { title?, tags?, pinned?, content? }
+  const inspUpd = pathname.match(/^\/api\/inspiration\/([^/]+)$/)
+  if (req.method === 'PUT' && inspUpd) {
+    const b = await parseBody(req)
+    const r = updateInspiration(inspUpd[1], b)
+    if (!r) return sendJson(res, 404, { error: '灵感不存在' })
+    return sendJson(res, 200, r)
   }
 
   // 只读数据端点

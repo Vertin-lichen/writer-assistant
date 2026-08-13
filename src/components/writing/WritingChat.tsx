@@ -160,6 +160,16 @@ export function WritingChat({ workspace, novel, settings, onBack }: Props) {
     return () => { mounted = false }
   }, [novel.id, workspace.id, loadSessions])
 
+  // 双端实时同步：创作会话变更（手机端 / 远程写入）触发桌面列表刷新
+  useEffect(() => {
+    const off = window.api.onSessionsChanged?.((changedNovelId) => {
+      if (!changedNovelId || changedNovelId === novel.id) {
+        if (!streaming) loadSessions()
+      }
+    })
+    return () => off?.()
+  }, [novel.id, loadSessions, streaming])
+
   // 自动保存（防抖 + 完整性校验）
   useEffect(() => {
     if (!currentSessionId) return

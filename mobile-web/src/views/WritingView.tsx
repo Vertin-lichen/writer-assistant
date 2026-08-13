@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect, useCallback } from 'react'
-import { get, streamSSE } from '../api/client'
-import type { SSEEvent, Novel, Conversation, Message } from '../types'
+import { get } from '../api/client'
+import { streamSSE } from '../api/sse'
+import type { SSEEvent, Novel, WritingSession, WritingMessage } from '../types'
 
 interface ChatMessage {
   role: 'user' | 'assistant'
@@ -8,6 +9,20 @@ interface ChatMessage {
   reasoning?: string
   toolCalls?: { name: string; args: Record<string, unknown>; result?: string }[]
   chapterCreated?: { title: string; chapterNumber: number }
+}
+
+// 将服务器 writing session 的消息映射为本地展示用的 ChatMessage
+function toChatMessage(m: WritingMessage): ChatMessage {
+  return {
+    role: m.role === 'assistant' ? 'assistant' : 'user',
+    content: m.content,
+    reasoning: m.reasoning,
+    toolCalls: m.toolCalls?.map((t) => ({
+      name: t.name,
+      args: (typeof t.args === 'object' && t.args !== null ? t.args : {}) as Record<string, unknown>,
+      result: t.result,
+    })),
+  }
 }
 
 export function WritingView() {
@@ -21,12 +36,14 @@ export function WritingView() {
   const [streamingTools, setStreamingTools] = useState<{ name: string; args: Record<string, unknown>; result?: string }[]>([])
   const [error, setError] = useState('')
 
-  const [conversations, setConversations] = useState<Conversation[]>([])
-  const [currentConvId, setCurrentConvId] = useState<string | null>(null)
-  const [showConvList, setShowConvList] = useState(false)
+  // 创作会话（与桌面端 WritingChat 共享 store.writingSessions）
+  const [sessions, setSessions] = useState<WritingSession[]>([])
+  const [currentSessionId, setCurrentSessionId] = useState<string | null>(null)
+  const [showSessionList, setShowSessionList] = useState(false)
 
   const abortRef = useRef<AbortController | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
+  const capturedSessionIdRef = useRef<string | null>(null)
 
   // 加载小说列表
   useEffect(() => {
@@ -36,23 +53,71 @@ export function WritingView() {
     }).catch(() => {})
   }, [])
 
-  // 加载对话列表
-  const loadConversations = useCallback(async () => {
-    try { setConversations(await get<Conversation[]>('/api/conversations')) } catch {}
-  }, [])
-  useEffect(() => { loadConversations() }, [loadConversations])
-
-  // 选择对话
-  const selectConversation = useCallback(async (convId: string) => {
-    setShowConvList(false)
-    setCurrentConvId(convId)
+  // 切换小说：加载创作会话列表并自动选中最新一条
+  const loadSessions = useCallback(async (novelId: string): Promise<WritingSession[]> => {
     try {
-      const msgs = await get<Message[]>(`/api/messages/${convId}`)
-      setMessages(msgs.map(m => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.content, reasoning: m.reasoningContent })))
-    } catch { setMessages([]) }
+      const list = await get<WritingSession[]>(`/api/sessions/${novelId}`)
+      setSessions(list)
+      if (list.length > 0) {
+        const latest = list[0]
+        setCurrentSessionId(latest.id)
+        setMessages((latest.messages || []).map(toChatMessage))
+      } else {
+        setCurrentSessionId(null)
+        setMessages([])
+      }
+      return list
+    } catch {
+      setSessions([])
+      return []
+    }
   }, [])
 
-  const newConversation = () => { setShowConvList(false); setCurrentConvId(null); setMessages([]) }
+  useEffect(() => {
+    if (selectedNovelId) {
+      loadSessions(selectedNovelId)
+    } else {
+      setSessions([])
+      setCurrentSessionId(null)
+      setMessages([])
+    }
+  }, [selectedNovelId, loadSessions])
+
+  // 双端实时同步：轮询刷新会话列表（HTTP 无推送，4s 一次）
+  // 仅在未流式时刷新，避免打断正在进行的创作；刷新会话列表与当前会话消息，
+  // 但不强行跳转会话，降低对正在阅读/撰写的干扰。
+  const pollRefresh = useCallback(async (novelId: string) => {
+    if (streaming) return
+    try {
+      const list = await get<WritingSession[]>(`/api/sessions/${novelId}`)
+      setSessions(list)
+      if (currentSessionId) {
+        const cur = list.find((s) => s.id === currentSessionId)
+        if (cur) {
+          setMessages((cur.messages || []).map(toChatMessage))
+        } else {
+          setCurrentSessionId(null)
+          setMessages([])
+        }
+      }
+    } catch {}
+  }, [streaming, currentSessionId])
+
+  useEffect(() => {
+    if (!selectedNovelId) return
+    const id = setInterval(() => pollRefresh(selectedNovelId), 4000)
+    return () => clearInterval(id)
+  }, [selectedNovelId, pollRefresh])
+
+  // 选择会话（点击侧栏）
+  const selectSession = useCallback((id: string) => {
+    setShowSessionList(false)
+    setCurrentSessionId(id)
+    const sess = sessions.find((s) => s.id === id)
+    setMessages(sess ? sess.messages.map(toChatMessage) : [])
+  }, [sessions])
+
+  const newSession = () => { setShowSessionList(false); setCurrentSessionId(null); setMessages([]) }
 
   useEffect(() => {
     if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight
@@ -71,6 +136,7 @@ export function WritingView() {
     setStreamingReasoning('')
     setStreamingTools([])
     setMessages(prev => [...prev, { role: 'user', content: text }])
+    capturedSessionIdRef.current = currentSessionId
 
     const controller = new AbortController()
     abortRef.current = controller
@@ -84,7 +150,7 @@ export function WritingView() {
       novelId: selectedNovelId,
       workspaceId: selectedNovel?.workspaceId || '',
       mode: 'writing',
-      conversationId: currentConvId || undefined,
+      sessionId: currentSessionId || undefined,
       searchEnabled: true,
       inspirationFreeAccess: true,
     }, {
@@ -110,12 +176,12 @@ export function WritingView() {
           // 章节创建通知
           setStreamingTools(prev => [...prev])
         }
-        if (event.data.conversationId) {
-          setCurrentConvId(event.data.conversationId as string)
+        if (event.data.sessionId) {
+          capturedSessionIdRef.current = event.data.sessionId as string
         }
       },
       onError: (err: Error) => setError(err.message),
-      onDone: () => {
+      onDone: async () => {
         if (fullContent || tools.length > 0) {
           setMessages(prev => [...prev, {
             role: 'assistant',
@@ -128,7 +194,14 @@ export function WritingView() {
         setStreamingContent('')
         setStreamingReasoning('')
         setStreamingTools([])
-        loadConversations()
+        // 刷新会话列表并定位到当前会话（与桌面端创作模式共享）
+        const sid = capturedSessionIdRef.current
+        const list = await loadSessions(selectedNovelId)
+        if (sid && list.find((s) => s.id === sid)) {
+          setCurrentSessionId(sid)
+          const sess = list.find((s) => s.id === sid)!
+          setMessages(sess.messages.map(toChatMessage))
+        }
       },
     }, controller.signal)
     abortRef.current = null
@@ -144,7 +217,7 @@ export function WritingView() {
 
   return (
     <div className="flex flex-col h-full bg-gray-50">
-      {/* 顶部：小说选择 + 对话列表 */}
+      {/* 顶部：小说选择 + 会话列表 */}
       <div className="bg-white border-b border-gray-200 px-3 py-2 flex items-center gap-2 flex-shrink-0">
         <select
           value={selectedNovelId}
@@ -154,21 +227,23 @@ export function WritingView() {
           <option value="">选择小说...</option>
           {novels.map(n => <option key={n.id} value={n.id}>{n.title}</option>)}
         </select>
-        <button onClick={() => setShowConvList(!showConvList)} className="text-primary text-sm whitespace-nowrap">
-          {showConvList ? '✕' : '☰'}
+        <button onClick={() => setShowSessionList(!showSessionList)} className="text-primary text-sm whitespace-nowrap">
+          {showSessionList ? '✕' : '☰'}
         </button>
-        <button onClick={newConversation} className="text-primary text-sm whitespace-nowrap">+</button>
+        <button onClick={newSession} className="text-primary text-sm whitespace-nowrap">+</button>
       </div>
 
-      {/* 对话列表 */}
-      {showConvList && (
+      {/* 会话列表（创作会话，与桌面端一致） */}
+      {showSessionList && (
         <div className="bg-white border-b border-gray-200 max-h-48 overflow-y-auto scroll-area">
-          {conversations.length === 0 && <div className="text-center text-gray-400 py-3 text-sm">暂无历史对话</div>}
-          {conversations.map(conv => (
-            <button key={conv.id} onClick={() => selectConversation(conv.id)}
-              className={`w-full px-4 py-2 border-b border-gray-100 text-left active:bg-gray-50 ${currentConvId === conv.id ? 'bg-primary-light' : ''}`}>
-              <div className="text-sm text-gray-800 truncate">{conv.title}</div>
-              <div className="text-xs text-gray-400">{new Date(conv.updatedAt).toLocaleString()}</div>
+          {sessions.length === 0 && <div className="text-center text-gray-400 py-3 text-sm">暂无创作会话</div>}
+          {sessions.map(s => (
+            <button key={s.id} onClick={() => selectSession(s.id)}
+              className={`w-full px-4 py-2 border-b border-gray-100 text-left active:bg-gray-50 ${currentSessionId === s.id ? 'bg-primary-light' : ''}`}>
+              <div className="text-sm text-gray-800 truncate">{s.title || '未命名会话'}</div>
+              <div className="text-xs text-gray-400">
+                {((s.messages || []).length)} 条消息 · {new Date(s.savedAt).toLocaleString()}
+              </div>
             </button>
           ))}
         </div>

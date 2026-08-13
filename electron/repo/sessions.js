@@ -1,5 +1,16 @@
 const { store, generateId } = require('../store')
 
+// ===== 广播钩子（创作会话变更 → 渲染端 / 移动端实时同步）=====
+// 与 chapters 的 setChapterBroadcast 同理：saveSession/createSession 成功后触发，
+// main.js 据此向渲染端 send('sessions:changed', novelId)，桌面 WritingChat 监听刷新。
+let sessionBroadcast = null
+function setSessionBroadcast(cb) { sessionBroadcast = cb }
+function emitSessionBroadcast(novelId) {
+  if (typeof sessionBroadcast === 'function') {
+    try { sessionBroadcast(novelId) } catch (e) { console.error('[sessions] broadcast error:', e) }
+  }
+}
+
 // ===== 纯函数：核心业务逻辑（IPC / HTTP / WS 共用）=====
 // 抽出于 v1.1 远程访问改造：IPC handler 薄包装，函数体供多入口复用
 // 行为与原 IPC 实现完全一致，不破坏现有调用
@@ -29,6 +40,7 @@ function createSession(payload) {
   }
   sessions.push(session)
   store.set('writingSessions', sessions)
+  emitSessionBroadcast(session.novelId)
   return session
 }
 
@@ -53,6 +65,7 @@ function saveSession(session) {
     }
   }
   store.set('writingSessions', sessions)
+  emitSessionBroadcast(session.novelId)
   return true
 }
 
@@ -119,6 +132,8 @@ function registerSessionIpc(ipcMain) {
 
 module.exports = {
   registerSessionIpc,
+  // 广播钩子（创作会话实时同步）
+  setSessionBroadcast,
   // 新增纯函数导出（供 HTTP/WS 远程访问复用）
   listSessionsByNovel,
   createSession,

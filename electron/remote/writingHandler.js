@@ -12,6 +12,7 @@
 const { store, generateId } = require('../store')
 const { addChapter, updateChapter, listChapters, readContent } = require('../repo/chapters')
 const { listStoryCards, createStoryCard, updateStoryCard } = require('../repo/storyCards')
+const { createSession, saveSession, loadSession } = require('../repo/sessions')
 const { EventType, SeqCounter, createEvent, serializeEvent } = require('./wsProtocol')
 
 const MAX_TOOL_ROUNDS = 10
@@ -430,30 +431,69 @@ async function handleWriting(req, res, body) {
 
   send(EventType.STATUS, { code: 'connected', message: '已连接电脑端创作模式' })
 
-  // 消息持久化：创建/获取对话
-  let conversationId = body.conversationId
-  if (!conversationId) {
-    const convs = store.get('conversations', [])
-    const newConv = {
-      id: generateId(),
-      title: text.slice(0, 30) + (text.length > 30 ? '...' : ''),
+  // ===== 会话持久化：复用桌面端 writingSessions（创作模式聊天记录共享）=====
+  // 关键修复：之前误把创作记录写进了聊天页的 conversations/messages 池，
+  // 导致手机端创作历史出现在「聊天页面」，且无法与桌面端创作模式同步。
+  const now0 = Date.now()
+  let wSessionId = body.sessionId
+  let session
+  if (wSessionId) session = loadSession(wSessionId)
+  if (!session) {
+    session = createSession({
+      novelId,
       workspaceId: workspaceId || 'ws_default',
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-    }
-    convs.unshift(newConv)
-    store.set('conversations', convs)
-    conversationId = newConv.id
+      title: text.slice(0, 30) + (text.length > 30 ? '...' : ''),
+      type: mode === 'instruction' ? 'instruction' : 'writing',
+    })
+    wSessionId = session.id
   }
+  session.messages = session.messages || []
 
   // 保存用户消息
-  const allMsgs = store.get('messages', [])
-  allMsgs.push({ id: generateId(), conversationId, role: 'user', content: text, timestamp: Date.now() })
-  store.set('messages', allMsgs)
+  session.messages.push({
+    id: generateId(),
+    role: 'user',
+    kind: mode === 'instruction' ? 'instruction_result' : 'outline',
+    content: text,
+    timestamp: now0,
+  })
+  session.savedAt = now0
+  saveSession(session)
 
-  // 构造消息
+  // 构造 LLM 消息：system + 历史（agentHistory，与桌面端对齐）+ 当前用户输入
+  // 历史取自 writing session 中除「刚追加的这条用户消息」外的全部消息
+  const agentHistory = []
+  for (const m of session.messages.slice(0, -1)) {
+    if (m.role === 'user') {
+      agentHistory.push({ role: 'user', content: m.content || '' })
+    } else if (m.role === 'assistant') {
+      if (m.toolCalls && m.toolCalls.length > 0) {
+        agentHistory.push({
+          role: 'assistant',
+          content: m.content || null,
+          tool_calls: m.toolCalls.map((t) => ({
+            id: t.id,
+            type: 'function',
+            function: {
+              name: t.name,
+              arguments: typeof t.args === 'string' ? t.args : JSON.stringify(t.args || {}),
+            },
+          })),
+          reasoning_content: m.reasoning,
+        })
+        for (const t of m.toolCalls) {
+          const r = t.result && t.result.length > 1500 ? t.result.slice(0, 1500) + '\n...（已截断）' : (t.result || '')
+          agentHistory.push({ role: 'tool', tool_call_id: t.id, content: r })
+        }
+      } else {
+        agentHistory.push({ role: 'assistant', content: m.content || '', reasoning_content: m.reasoning })
+      }
+    }
+  }
+
   const messages = [
     { role: 'system', content: systemPrompt },
+    ...agentHistory,
     { role: 'user', content: text },
   ]
 
@@ -461,6 +501,10 @@ async function handleWriting(req, res, body) {
   const thinkingParams = buildThinkingParams(conn.provider, conn.model, mode === 'writing' ? 'deep_think' : 'fast')
 
   let finalContent = ''
+  let fullReasoning = ''
+  const collectedToolCalls = []
+  let chapterId
+  let chapterTitle
 
   // 工具循环
   for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
@@ -526,6 +570,7 @@ async function handleWriting(req, res, body) {
             }
             if (delta?.reasoning_content) {
               reasoning += delta.reasoning_content
+              fullReasoning += delta.reasoning_content
               send(EventType.REASONING_CHUNK, { content: delta.reasoning_content })
             }
             if (delta?.tool_calls) {
@@ -573,11 +618,16 @@ async function handleWriting(req, res, body) {
 
       send(EventType.TOOL_RESULT, { name: call.function.name, result, callId: call.id })
 
-      // 如果是 add_chapter，推 chapter_created 事件
+      // 累积展示用工具调用（持久化到 writing session）
+      collectedToolCalls.push({ id: call.id, name: call.function.name, args, result })
+
+      // 如果是 add_chapter，推 chapter_created 事件并记录章节
       if (call.function.name === 'add_chapter') {
         try {
           const parsed = JSON.parse(result)
           if (parsed.success && parsed.chapterId) {
+            chapterId = parsed.chapterId
+            chapterTitle = parsed.title
             send(EventType.CHAPTER_CREATED, { chapterId: parsed.chapterId, title: parsed.title, chapterNumber: parsed.chapterNumber })
           }
         } catch {}
@@ -587,26 +637,27 @@ async function handleWriting(req, res, body) {
     }
   }
 
-  // 保存 AI 消息
-  const msgs = store.get('messages', [])
-  msgs.push({
-    id: generateId(),
-    conversationId,
-    role: 'assistant',
-    content: finalContent,
-    timestamp: Date.now(),
-  })
-  store.set('messages', msgs)
-
-  // 更新对话时间
-  const convs = store.get('conversations', [])
-  const conv = convs.find((c) => c.id === conversationId)
-  if (conv) {
-    conv.updatedAt = Date.now()
-    store.set('conversations', convs)
+  // 保存 AI 消息到 writing session（与桌面端创作模式共享 writingSessions）
+  if (finalContent || collectedToolCalls.length > 0 || chapterId) {
+    const assistantMsg = {
+      id: generateId(),
+      role: 'assistant',
+      kind: chapterId
+        ? 'novel_draft'
+        : (mode === 'instruction' ? 'instruction_result' : 'discussion'),
+      content: finalContent,
+      reasoning: fullReasoning || undefined,
+      chapterId: chapterId || undefined,
+      chapterTitle: chapterTitle || undefined,
+      toolCalls: collectedToolCalls.length > 0 ? collectedToolCalls : undefined,
+      timestamp: Date.now(),
+    }
+    session.messages.push(assistantMsg)
+    session.savedAt = Date.now()
+    saveSession(session)
   }
 
-  send(EventType.CHAT_DONE, { finalContent, conversationId })
+  send(EventType.CHAT_DONE, { finalContent, sessionId: wSessionId })
   res.end()
 }
 

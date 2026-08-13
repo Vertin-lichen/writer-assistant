@@ -11,7 +11,7 @@ const { registerArcSummaryIpc } = require('./repo/arcSummaries')
 const { registerPendingUpdateIpc } = require('./repo/pendingUpdates')
 const { registerStoryToolsIpc } = require('./repo/storyTools')
 const { registerImportIpc } = require('./repo/importParser')
-const { registerSessionIpc } = require('./repo/sessions')
+const { registerSessionIpc, setSessionBroadcast } = require('./repo/sessions')
 const { registerTokensIpc } = require('./repo/tokens')
 const { registerSearchToolsIpc } = require('./repo/searchTools')
 const { initLogSystem, registerAgentLogsIpc } = require('./repo/agentLogs')
@@ -99,6 +99,12 @@ app.whenReady().then(() => {
   setChapterBroadcast(() => {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('chapters:changed')
+    }
+  })
+  // 创作会话变更 → 广播到渲染端（桌面 WritingChat 实时刷新，双端同步）
+  setSessionBroadcast((novelId) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('sessions:changed', novelId)
     }
   })
   app.on('activate', () => {
