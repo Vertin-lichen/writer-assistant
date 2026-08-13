@@ -8,6 +8,7 @@ import { ALL_DEFAULT_PROMPTS } from '@/lib/agent/defaultPrompts'
 import { Button } from '../common/Button'
 import { Input, Textarea } from '../common/Input'
 import { Dialog } from '../common/Dialog'
+import { RemoteAccessSection } from './RemoteAccessSection'
 
 const PROVIDER_LABELS: Record<ApiProfile['provider'], string> = {
   deepseek: 'DeepSeek 官方',
@@ -961,6 +962,12 @@ export function SettingsView(props: Props) {
                 关闭时保持默认行为：灵感仅在手动勾选或聊天命中关键词（灵感/伏笔/剧情走向等）时注入，创作模式只读
               </p>
             </div>
+          </section>
+
+          {/* 远程访问 */}
+          <section>
+            <h2 className="mb-3 text-sm font-semibold text-foreground">远程访问</h2>
+            <RemoteAccessSection />
           </section>
 
           {/* 关于 / 更新日志 */}
