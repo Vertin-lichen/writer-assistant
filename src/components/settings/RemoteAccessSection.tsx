@@ -20,11 +20,14 @@ export function RemoteAccessSection() {
   const [pairExpiry, setPairExpiry] = useState<number | null>(null)
   const [loading, setLoading] = useState(false)
   const [localIp, setLocalIp] = useState('')
+  const [relayServer, setRelayServer] = useState('')
+  const [savingServer, setSavingServer] = useState(false)
 
   const refreshStatus = useCallback(async () => {
     try {
       const s = await window.api.remote.getStatus()
       setStatus(s)
+      setRelayServer(s.relayServer || '')
     } catch (err) {
       console.error('远程访问状态获取失败:', err)
     }
@@ -87,6 +90,38 @@ export function RemoteAccessSection() {
             {status?.hasToken ? '✓ 手机已配对' : '未配对'}
           </span>
         </div>
+      </div>
+
+      {/* 服务器地址配置 */}
+      <div className="space-y-2">
+        <label className="text-xs text-gray-500">中转服务器地址（远程访问用）</label>
+        <div className="flex gap-2">
+          <input
+            type="text"
+            value={relayServer}
+            onChange={(e) => setRelayServer(e.target.value)}
+            placeholder="wss://relay.luolichen.top"
+            className="flex-1 px-3 py-1.5 text-sm border border-gray-300 rounded-lg focus:outline-none focus:border-purple-500"
+          />
+          <button
+            onClick={async () => {
+              setSavingServer(true)
+              try {
+                await window.api.settings.update({ relayServer: relayServer.trim() })
+                await refreshStatus()
+              } finally {
+                setSavingServer(false)
+              }
+            }}
+            disabled={savingServer}
+            className="px-3 py-1.5 text-sm bg-purple-600 text-white rounded-lg disabled:opacity-50 whitespace-nowrap"
+          >
+            {savingServer ? '保存中...' : '保存'}
+          </button>
+        </div>
+        <p className="text-[11px] text-gray-400">
+          同 Wi-Fi 直连无需配置；外出远程访问需填入服务器地址
+        </p>
       </div>
 
       {/* 配对码区域 */}
