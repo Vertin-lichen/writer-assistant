@@ -16,6 +16,7 @@ const { registerTokensIpc } = require('./repo/tokens')
 const { registerSearchToolsIpc } = require('./repo/searchTools')
 const { initLogSystem, registerAgentLogsIpc } = require('./repo/agentLogs')
 const { startLocalServer } = require('./remote/server')
+const { startRelayClient, stopRelayClient } = require('./remote/relayClient')
 const { createPairCode, getToken, revokeToken, getRemoteConfig } = require('./remote/auth')
 
 let mainWindow = null
@@ -87,6 +88,8 @@ app.whenReady().then(() => {
   registerImportIpc(ipcMain, dialog, mainWindow)
   // 远程访问：启动本地 HTTP+SSE server（M1 同 Wi-Fi 直连，手机浏览器可访问）
   startLocalServer()
+  // 远程访问：启动服务器中转客户端（M2 远程模式，电脑主动出站连服务器）
+  startRelayClient()
 
   // 远程访问：IPC 供桌面端 UI 调用
   ipcMain.handle('remote:generatePairCode', () => createPairCode())
