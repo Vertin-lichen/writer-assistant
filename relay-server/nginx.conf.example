@@ -1,0 +1,44 @@
+# Nginx 配置模板
+# 复制到 /etc/nginx/sites-available/relay.luolichen.top
+# ln -s /etc/nginx/sites-available/relay.luolichen.top /etc/nginx/sites-enabled/
+# nginx -t && systemctl reload nginx
+
+# HTTP → HTTPS 跳转
+server {
+    listen 80;
+    server_name relay.luolichen.top;
+    return 301 https://$host$request_uri;
+}
+
+# HTTPS + WebSocket 反代
+server {
+    listen 443 ssl http2;
+    server_name relay.luolichen.top;
+
+    ssl_certificate     /etc/letsencrypt/live/relay.luolichen.top/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/relay.luolichen.top/privkey.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    ssl_ciphers         HIGH:!aNULL:!MD5;
+
+    # HSTS
+    add_header Strict-Transport-Security "max-age=63072000" always;
+
+    # 反代到 relay-server（HTTP + WebSocket 共用）
+    location / {
+        proxy_pass http://127.0.0.1:17530;
+        proxy_http_version 1.1;
+
+        # WebSocket 升级
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        # WS 长连接超时（24 小时）
+        proxy_read_timeout 86400;
+        proxy_send_timeout 86400;
+    }
+}
