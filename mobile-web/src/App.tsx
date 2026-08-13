@@ -1,15 +1,15 @@
 import { useState, useEffect, useCallback } from 'react'
 import { getToken, clearAuth, checkHealth, pair, getServerUrl } from './api/client'
 import { PairView } from './views/PairView'
-import { ChatView } from './views/ChatView'
+import { WritingView } from './views/WritingView'
 import { ChaptersView } from './views/ChaptersView'
 import { CardsView } from './views/CardsView'
 
-type Tab = 'chat' | 'chapters' | 'cards'
+type Tab = 'writing' | 'chapters' | 'cards'
 
 export default function App() {
   const [paired, setPaired] = useState(() => !!getToken())
-  const [tab, setTab] = useState<Tab>('chat')
+  const [tab, setTab] = useState<Tab>('writing')
   const [online, setOnline] = useState(false)
 
   // 检查连接状态
@@ -56,14 +56,14 @@ export default function App() {
 
       {/* 内容区 */}
       <main className="flex-1 overflow-hidden">
-        {tab === 'chat' && <ChatView />}
+        {tab === 'writing' && <WritingView />}
         {tab === 'chapters' && <ChaptersView />}
         {tab === 'cards' && <CardsView />}
       </main>
 
       {/* 底部 Tab 导航 */}
       <nav className="bg-white border-t border-gray-200 flex flex-shrink-0">
-        <TabButton active={tab === 'chat'} onClick={() => setTab('chat')} label="对话" icon="💬" />
+        <TabButton active={tab === 'writing'} onClick={() => setTab('writing')} label="创作" icon="✍️" />
         <TabButton active={tab === 'chapters'} onClick={() => setTab('chapters')} label="章节" icon="📖" />
         <TabButton active={tab === 'cards'} onClick={() => setTab('cards')} label="卡片" icon="🗂" />
       </nav>

@@ -11,6 +11,7 @@
  * - GET  /api/cards/:wsId       卡片列表
  * - GET  /api/inspirations/:novelId 灵感列表
  * - POST /api/chat              SSE 流式对话
+ * - POST /api/writing           SSE 流式创作（工具循环 + 章节落库）
  *
  * 鉴权：Authorization: Bearer <token>（/api/health 和 /api/pair 豁免）
  */
@@ -18,6 +19,7 @@
 const http = require('http')
 const { URL } = require('url')
 const { store, generateId } = require('../store')
+const { handleWriting } = require('./writingHandler')
 const {
   listChapters, getChapter, getAllChapters,
 } = require('../repo/chapters')
@@ -502,6 +504,12 @@ async function handleRequest(req, res) {
   // SSE 流式对话
   if (req.method === 'POST' && pathname === '/api/chat') {
     return await handleChat(req, res)
+  }
+
+  // SSE 流式创作（工具循环 + 章节落库）
+  if (req.method === 'POST' && pathname === '/api/writing') {
+    const body = await parseBody(req)
+    return await handleWriting(req, res, body)
   }
 
   // 只读数据端点
