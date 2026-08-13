@@ -1,0 +1,21 @@
+{
+  "name": "作家助手",
+  "short_name": "作家助手",
+  "description": "AI 对话与长篇小说创作手机端",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f5f5f5",
+  "theme_color": "#534AB7",
+  "icons": [
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
