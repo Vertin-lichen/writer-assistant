@@ -104,6 +104,10 @@ export function ChatView() {
           fullReasoning += event.data.content as string
           setStreamingReasoning(fullReasoning)
         }
+        // 捕获 conversationId（新对话时 server 在 status/chat_done 事件里返回）
+        if (event.data.conversationId) {
+          setCurrentConvId(event.data.conversationId as string)
+        }
       },
       onError: (err: Error) => setError(err.message),
       onDone: () => {

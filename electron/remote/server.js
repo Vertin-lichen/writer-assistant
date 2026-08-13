@@ -17,7 +17,7 @@
 
 const http = require('http')
 const { URL } = require('url')
-const { store } = require('../store')
+const { store, generateId } = require('../store')
 const {
   listChapters, getChapter, getAllChapters,
 } = require('../repo/chapters')
@@ -263,6 +263,36 @@ async function handleChat(req, res) {
 
   send(EventType.STATUS, { code: 'connected', message: '已连接电脑端' })
 
+  // 消息持久化：获取或创建对话 + 保存用户消息
+  let conversationId = body.conversationId
+  if (!conversationId) {
+    const s = store.get('settings', {})
+    const wsId = s.currentWorkspaceId || 'ws_default'
+    const convs = store.get('conversations', [])
+    const newConv = {
+      id: generateId(),
+      title: text.slice(0, 30) + (text.length > 30 ? '...' : ''),
+      workspaceId: wsId,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    }
+    convs.unshift(newConv)
+    store.set('conversations', convs)
+    conversationId = newConv.id
+    send(EventType.STATUS, { code: 'conversation_created', conversationId, title: newConv.title })
+  }
+
+  // 保存用户消息到 store
+  const allMsgs = store.get('messages', [])
+  allMsgs.push({
+    id: generateId(),
+    conversationId,
+    role: 'user',
+    content: text,
+    timestamp: Date.now(),
+  })
+  store.set('messages', allMsgs)
+
   // 构造 LLM 请求
   const mode = store.get('settings', {}).responseMode || 'fast'
 
@@ -373,7 +403,27 @@ async function handleChat(req, res) {
       }
     }
 
-    send(EventType.CHAT_DONE, { finalContent: fullContent })
+    // 保存 AI 消息到 store（与桌面端同步）
+    const msgs = store.get('messages', [])
+    msgs.push({
+      id: generateId(),
+      conversationId,
+      role: 'assistant',
+      content: fullContent,
+      reasoningContent: fullReasoning || undefined,
+      timestamp: Date.now(),
+    })
+    store.set('messages', msgs)
+
+    // 更新对话时间
+    const convs = store.get('conversations', [])
+    const conv = convs.find((c) => c.id === conversationId)
+    if (conv) {
+      conv.updatedAt = Date.now()
+      store.set('conversations', convs)
+    }
+
+    send(EventType.CHAT_DONE, { finalContent: fullContent, conversationId })
   } catch (err) {
     send(EventType.ERROR, { message: err.message || '请求失败', code: 'NETWORK_ERROR' })
     send(EventType.CHAT_DONE, { finalContent: '' })
