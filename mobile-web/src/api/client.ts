@@ -7,6 +7,7 @@
 
 const TOKEN_KEY = 'wa_token'
 const SERVER_KEY = 'wa_server'
+const DEVICE_ID_KEY = 'wa_device_id'
 
 export function getToken(): string | null {
   try {
@@ -24,10 +25,19 @@ export function getServerUrl(): string | null {
   }
 }
 
-export function setAuth(token: string, serverUrl: string) {
+export function getDeviceId(): string | null {
+  try {
+    return localStorage.getItem(DEVICE_ID_KEY)
+  } catch {
+    return null
+  }
+}
+
+export function setAuth(token: string, serverUrl: string, deviceId?: string) {
   try {
     localStorage.setItem(TOKEN_KEY, token)
     localStorage.setItem(SERVER_KEY, serverUrl)
+    if (deviceId) localStorage.setItem(DEVICE_ID_KEY, deviceId)
   } catch {}
 }
 
@@ -35,6 +45,7 @@ export function clearAuth() {
   try {
     localStorage.removeItem(TOKEN_KEY)
     localStorage.removeItem(SERVER_KEY)
+    localStorage.removeItem(DEVICE_ID_KEY)
   } catch {}
 }
 

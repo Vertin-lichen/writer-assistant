@@ -22,7 +22,7 @@ export function PairView({ onPaired }: Props) {
 
     try {
       const result = await pair(serverUrl.trim(), code.trim())
-      setAuth(result.token, serverUrl.trim())
+      setAuth(result.token, serverUrl.trim(), result.deviceId)
       onPaired()
     } catch (err) {
       setError(err instanceof Error ? err.message : '配对失败')

@@ -1,6 +1,5 @@
 import { useState, useRef, useEffect, useCallback } from 'react'
-import { get } from '../api/client'
-import { streamSSE } from '../api/sse'
+import { get, streamSSE } from '../api/transport'
 import type { SSEEvent, Novel, WritingSession, WritingMessage } from '../types'
 
 interface ChatMessage {

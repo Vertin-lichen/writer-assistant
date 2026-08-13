@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
-import { get, post } from '../api/client'
+import { get, post } from '../api/transport'
 import type { Novel, Inspiration } from '../types'
 
 /**

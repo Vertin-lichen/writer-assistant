@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
-import { get } from '../api/client'
+import { get } from '../api/transport'
 import type { Workspace, StoryCard } from '../types'
 
 const CARD_TYPES: { value: string; label: string }[] = [

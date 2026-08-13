@@ -6,6 +6,7 @@ import { ChaptersView } from './views/ChaptersView'
 import { CardsView } from './views/CardsView'
 import { InspirationsView } from './views/InspirationsView'
 import { ChatView } from './views/ChatView'
+import { ensureConnected, getMode, resetTransport } from './api/transport'
 
 type Tab = 'writing' | 'chapters' | 'cards' | 'inspirations' | 'chat'
 
@@ -13,6 +14,7 @@ export default function App() {
   const [paired, setPaired] = useState(() => !!getToken())
   const [tab, setTab] = useState<Tab>('writing')
   const [online, setOnline] = useState(false)
+  const [mode, setMode] = useState<'lan' | 'relay' | null>(null)
 
   // 检查连接状态
   const checkStatus = useCallback(async () => {
@@ -27,7 +29,12 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    if (paired) checkStatus()
+    if (paired) {
+      checkStatus()
+      ensureConnected()
+        .then(() => setMode(getMode()))
+        .catch(() => setMode(null))
+    }
     const interval = setInterval(() => {
       if (paired) checkStatus()
     }, 30000)
@@ -47,8 +54,13 @@ export default function App() {
           <span className={`text-xs ${online ? 'text-green-300' : 'text-red-300'}`}>
             {online ? '● 已连接' : '● 断开'}
           </span>
+          {mode && (
+            <span className="text-xs text-white/70 bg-white/10 rounded px-1.5 py-0.5">
+              {mode === 'lan' ? '直连' : '中转'}
+            </span>
+          )}
           <button
-            onClick={() => { clearAuth(); setPaired(false) }}
+            onClick={() => { resetTransport(); clearAuth(); setPaired(false); setMode(null) }}
             className="text-xs text-white/70"
           >
             解除配对

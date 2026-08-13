@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
-import { get } from '../api/client'
+import { get } from '../api/transport'
 import type { Novel, Chapter } from '../types'
 
 export function ChaptersView() {
