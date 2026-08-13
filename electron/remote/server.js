@@ -518,6 +518,22 @@ async function handleRequest(req, res) {
     return
   }
 
+  // 静态文件服务（PWA 构建产物：assets/manifest/icon 等，免鉴权）
+  if (req.method === 'GET') {
+    const fs = require('fs')
+    const path = require('path')
+    const staticRoot = path.join(__dirname, '..', 'mobile-web', 'dist')
+    const safePath = path.normalize(pathname).replace(/^(\.\.[/\\])+/, '')
+    const filePath = path.join(staticRoot, safePath)
+    if (filePath.startsWith(staticRoot) && fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+      const ext = path.extname(filePath)
+      const types = { '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg', '.json': 'application/json', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' }
+      res.writeHead(200, { 'Content-Type': types[ext] || 'application/octet-stream', ...CORS_HEADERS })
+      fs.createReadStream(filePath).pipe(res)
+      return
+    }
+  }
+
   // 配对端点（无需鉴权）
   const pairResult = await handlePair(req, res, pathname)
   if (pairResult !== false) return
@@ -539,22 +555,6 @@ async function handleRequest(req, res) {
   // 只读数据端点
   const dataResult = handleDataRoutes(req, res, pathname)
   if (dataResult !== false) return
-
-  // 静态文件服务（mobile-web 构建产物：assets/manifest/icon 等）
-  if (req.method === 'GET') {
-    const fs = require('fs')
-    const path = require('path')
-    const staticRoot = path.join(__dirname, '..', 'mobile-web', 'dist')
-    const safePath = path.normalize(pathname).replace(/^(\.\.[/\\])+/, '')
-    const filePath = path.join(staticRoot, safePath)
-    if (filePath.startsWith(staticRoot) && fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
-      const ext = path.extname(filePath)
-      const types = { '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg', '.json': 'application/json', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.woff': 'font/woff', '.woff2': 'font/woff2' }
-      res.writeHead(200, { 'Content-Type': types[ext] || 'application/octet-stream', ...CORS_HEADERS })
-      fs.createReadStream(filePath).pipe(res)
-      return
-    }
-  }
 
   // 404
   sendJson(res, 404, { error: `未知端点: ${req.method} ${pathname}` })
