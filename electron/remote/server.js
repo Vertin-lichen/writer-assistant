@@ -485,7 +485,7 @@ async function handleRequest(req, res) {
     const path = require('path')
 
     // 优先：mobile-web 构建产物（完整 PWA）
-    const pwaPath = path.join(__dirname, '..', 'mobile-web', 'dist', 'index.html')
+    const pwaPath = path.join(__dirname, '..', '..', 'mobile-web', 'dist', 'index.html')
     if (fs.existsSync(pwaPath)) {
       // 静态文件服务：/test/assets/xxx → mobile-web/dist/assets/xxx
       if (pathname !== '/test' && pathname !== '/app' && pathname !== '/test/') {
@@ -522,7 +522,7 @@ async function handleRequest(req, res) {
   if (req.method === 'GET') {
     const fs = require('fs')
     const path = require('path')
-    const staticRoot = path.join(__dirname, '..', 'mobile-web', 'dist')
+    const staticRoot = path.join(__dirname, '..', '..', 'mobile-web', 'dist')
     const safePath = path.normalize(pathname).replace(/^(\.\.[/\\])+/, '')
     const filePath = path.join(staticRoot, safePath)
     if (filePath.startsWith(staticRoot) && fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
