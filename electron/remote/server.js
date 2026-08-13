@@ -479,17 +479,41 @@ async function handleRequest(req, res) {
     return
   }
 
-  // 测试页（手机浏览器直接访问 /test 即可使用）
-  if (req.method === 'GET' && pathname === '/test') {
+  // PWA / 测试页（优先返回 mobile-web 构建产物，回退到旧版测试页）
+  if (req.method === 'GET' && (pathname === '/test' || pathname === '/app' || pathname === '/test/')) {
     const fs = require('fs')
     const path = require('path')
-    const filePath = path.join(__dirname, 'mobile-test', 'index.html')
+
+    // 优先：mobile-web 构建产物（完整 PWA）
+    const pwaPath = path.join(__dirname, '..', 'mobile-web', 'dist', 'index.html')
+    if (fs.existsSync(pwaPath)) {
+      // 静态文件服务：/test/assets/xxx → mobile-web/dist/assets/xxx
+      if (pathname !== '/test' && pathname !== '/app' && pathname !== '/test/') {
+        const staticPath = path.join(__dirname, '..', 'mobile-web', 'dist', pathname.replace('/test/', ''))
+        if (fs.existsSync(staticPath)) {
+          const ext = path.extname(staticPath)
+          const types = { '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.json': 'application/json', '.svg': 'image/svg+xml' }
+          res.writeHead(200, { 'Content-Type': types[ext] || 'application/octet-stream', ...CORS_HEADERS })
+          fs.createReadStream(staticPath).pipe(res)
+          return
+        }
+      }
+      try {
+        const content = fs.readFileSync(pwaPath, 'utf-8')
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', ...CORS_HEADERS })
+        res.end(content)
+        return
+      } catch {}
+    }
+
+    // 回退：旧版测试页
+    const testPath = path.join(__dirname, 'mobile-test', 'index.html')
     try {
-      const content = fs.readFileSync(filePath, 'utf-8')
+      const content = fs.readFileSync(testPath, 'utf-8')
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', ...CORS_HEADERS })
       res.end(content)
     } catch {
-      sendJson(res, 500, { error: '测试页文件未找到: ' + filePath })
+      sendJson(res, 500, { error: '测试页文件未找到' })
     }
     return
   }
@@ -515,6 +539,22 @@ async function handleRequest(req, res) {
   // 只读数据端点
   const dataResult = handleDataRoutes(req, res, pathname)
   if (dataResult !== false) return
+
+  // 静态文件服务（mobile-web 构建产物：assets/manifest/icon 等）
+  if (req.method === 'GET') {
+    const fs = require('fs')
+    const path = require('path')
+    const staticRoot = path.join(__dirname, '..', 'mobile-web', 'dist')
+    const safePath = path.normalize(pathname).replace(/^(\.\.[/\\])+/, '')
+    const filePath = path.join(staticRoot, safePath)
+    if (filePath.startsWith(staticRoot) && fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+      const ext = path.extname(filePath)
+      const types = { '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg', '.json': 'application/json', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.woff': 'font/woff', '.woff2': 'font/woff2' }
+      res.writeHead(200, { 'Content-Type': types[ext] || 'application/octet-stream', ...CORS_HEADERS })
+      fs.createReadStream(filePath).pipe(res)
+      return
+    }
+  }
 
   // 404
   sendJson(res, 404, { error: `未知端点: ${req.method} ${pathname}` })
