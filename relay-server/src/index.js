@@ -1,11 +1,15 @@
 /**
  * relay-server · 作家助手远程中转服务
  *
- * 功能：
- * 1. WebSocket 中转：手机 ↔ 服务器 ↔ 电脑，纯透传不存业务数据
- * 2. 配对鉴权：电脑端生成配对码 → 手机扫码 → 服务器下发 Token
- * 3. 消息缓冲：每会话保留 100 条 10 分钟，支持断线重连续传
- * 4. 心跳保活：30 秒 ping/pong，60 秒无响应判定断开
+ * 架构（v2 · 单权威配对）：
+ * - 电脑端是 Token 的唯一权威：它的 remoteToken（electron-store 持久化）即唯一凭据。
+ * - 本服务【不再自签 token / 不再自管配对码】。
+ * - 配对：手机 POST /api/pair {code} → 本服务把请求经 WS 转发给已连的电脑 →
+ *        电脑本地校验配对码并下发自己的 remoteToken + deviceId → 本服务回写 HTTPS 响应。
+ * - 连接鉴权：role=pc 信任并登记其出示的 token(=remoteToken)；role=mobile 必须出示
+ *        与电脑一致的 token（来自 /api/pair 下发），否则 4002。
+ * - 业务透传：手机经 WS 发 http_request → 路由到电脑 → 电脑本地执行并以
+ *        http_response / sse_chunk / sse_done 原路回推；本服务只转发，不存业务数据。
  *
  * 部署：见 README.md
  */
@@ -21,11 +25,14 @@ const config = require('./config')
 // deviceId → { pc: WebSocket|null, mobile: WebSocket|null, buffer: [], seqCounter: number, lastSeen: number }
 const connections = new Map()
 
-// token → { deviceId, expiresAt }
-const tokens = new Map()
+// deviceId → token（电脑 WS 接入时登记；电脑出示的 remoteToken 即权威凭据）
+const pcTokens = new Map()
 
-// pairCode → { deviceId, expiresAt, attempts }
-const pairCodes = new Map()
+// deviceId → WebSocket（当前在线的电脑连接，用于转发配对请求）
+const pcSockets = new Map()
+
+// requestId → { res, timer }（HTTPS→WS→HTTPS 的配对回程关联）
+const pendingHttp = new Map()
 
 // ===== 日志 =====
 
@@ -35,67 +42,6 @@ function log(level, msg) {
     const ts = new Date().toISOString()
     console.log(`[${ts}] [${level.toUpperCase()}] ${msg}`)
   }
-}
-
-// ===== Token 管理 =====
-
-function generateToken() {
-  return crypto.randomBytes(32).toString('hex')
-}
-
-function issueToken(deviceId) {
-  const token = generateToken()
-  tokens.set(token, { deviceId, expiresAt: Date.now() + config.tokenTTL })
-  log('info', `Token issued for device ${deviceId.slice(0, 8)}`)
-  return token
-}
-
-function validateToken(token) {
-  const entry = tokens.get(token)
-  if (!entry) return null
-  if (Date.now() > entry.expiresAt) {
-    tokens.delete(token)
-    return null
-  }
-  return entry.deviceId
-}
-
-function revokeToken(token) {
-  tokens.delete(token)
-  log('info', 'Token revoked')
-}
-
-// ===== 配对码管理 =====
-
-function generatePairCode(deviceId) {
-  // 清除旧配对码
-  for (const [code, entry] of pairCodes.entries()) {
-    if (entry.deviceId === deviceId) pairCodes.delete(code)
-  }
-
-  const code = String(Math.floor(100000 + crypto.randomInt(900000)))
-  pairCodes.set(code, {
-    deviceId,
-    expiresAt: Date.now() + 10 * 60 * 1000, // 10 分钟
-    attempts: 0,
-  })
-  log('info', `Pair code generated for device ${deviceId.slice(0, 8)}: ${code}`)
-  return code
-}
-
-function consumePairCode(code) {
-  const entry = pairCodes.get(code)
-  if (!entry) return null
-  if (Date.now() > entry.expiresAt) {
-    pairCodes.delete(code)
-    return null
-  }
-  if (entry.attempts >= 5) {
-    pairCodes.delete(code)
-    return null
-  }
-  pairCodes.delete(code)
-  return entry.deviceId
 }
 
 // ===== 连接管理 =====
@@ -180,7 +126,32 @@ setInterval(() => {
   }
 }, 30 * 1000)
 
-// ===== HTTP Server（配对 API + 健康检查）=====
+// ===== HTTPS→WS 配对回程 =====
+
+function handlePendingHttp(msg) {
+  const { requestId } = msg.data
+  const entry = pendingHttp.get(requestId)
+  if (!entry) return
+  clearTimeout(entry.timer)
+  pendingHttp.delete(requestId)
+
+  const res = entry.res
+  if (res.writableEnded) return
+
+  if (msg.type === 'http_response') {
+    res.writeHead(msg.data.status || 200, { 'Content-Type': 'application/json' })
+    res.end(JSON.stringify(msg.data.body))
+  } else if (msg.type === 'sse_chunk') {
+    res.write(`data: ${msg.data.chunk}\n\n`)
+  } else if (msg.type === 'sse_done') {
+    res.end()
+  } else if (msg.type === 'http_error') {
+    res.writeHead(502, { 'Content-Type': 'application/json' })
+    res.end(JSON.stringify({ error: msg.data.error || '电脑端处理失败' }))
+  }
+}
+
+// ===== HTTP Server（配对转发 + 健康检查）=====
 
 const server = http.createServer((req, res) => {
   // CORS
@@ -197,35 +168,57 @@ const server = http.createServer((req, res) => {
   const url = new URL(req.url, `http://localhost:${config.port}`)
   const pathname = url.pathname
 
-  // 健康检查
+  // 健康检查（返回 relay 自身状态）
   if (req.method === 'GET' && pathname === '/api/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' })
     res.end(JSON.stringify({
       ok: true,
       service: 'writer-assistant-relay',
-      version: '1.0',
+      version: '2.0',
+      pcConnected: pcSockets.size,
       connections: connections.size,
       uptime: process.uptime(),
     }))
     return
   }
 
-  // 配对端点
+  // 配对端点：转发到电脑本地 server（不再自签 token）
+  // 手机 POST { code } → 本服务经 WS 转发给电脑 → 电脑校验码并下发 { token, deviceId }
   if (req.method === 'POST' && pathname === '/api/pair') {
     let body = ''
     req.on('data', (chunk) => { body += chunk })
     req.on('end', () => {
       try {
         const { code } = JSON.parse(body)
-        const deviceId = consumePairCode(code)
-        if (!deviceId) {
-          res.writeHead(401, { 'Content-Type': 'application/json' })
-          res.end(JSON.stringify({ error: '配对码无效或已过期' }))
+
+        // 找到已连接的电脑（单设备即唯一 pc）
+        let targetWs = null
+        for (const ws of pcSockets.values()) {
+          if (ws.readyState === 1) { targetWs = ws; break }
+        }
+        if (!targetWs) {
+          res.writeHead(503, { 'Content-Type': 'application/json' })
+          res.end(JSON.stringify({ error: '电脑离线，无法配对（请确认电脑端作家助手已启动并联网）' }))
           return
         }
-        const token = issueToken(deviceId)
-        res.writeHead(200, { 'Content-Type': 'application/json' })
-        res.end(JSON.stringify({ token, deviceId, expiresIn: config.tokenTTL / 1000 }))
+
+        const requestId = crypto.randomBytes(16).toString('hex')
+        const timer = setTimeout(() => {
+          if (pendingHttp.has(requestId)) {
+            pendingHttp.delete(requestId)
+            if (!res.writableEnded) {
+              res.writeHead(504, { 'Content-Type': 'application/json' })
+              res.end(JSON.stringify({ error: '配对超时（电脑端未响应）' }))
+            }
+          }
+        }, 30000)
+        pendingHttp.set(requestId, { res, timer })
+
+        targetWs.send(JSON.stringify({
+          type: 'http_request',
+          data: { path: '/api/pair', method: 'POST', body: { code }, requestId },
+        }))
+        log('info', `Forwarded /api/pair to PC (requestId=${requestId.slice(0, 8)})`)
       } catch (err) {
         res.writeHead(400, { 'Content-Type': 'application/json' })
         res.end(JSON.stringify({ error: '请求格式错误' }))
@@ -234,27 +227,11 @@ const server = http.createServer((req, res) => {
     return
   }
 
-  // 生成配对码（电脑端调用，需要已验证的 Token）
-  if (req.method === 'POST' && pathname === '/api/pair/generate') {
-    const auth = req.headers['authorization'] || ''
-    const token = auth.startsWith('Bearer ') ? auth.slice(7) : null
-    const deviceId = token ? validateToken(token) : null
-    if (!deviceId) {
-      res.writeHead(401, { 'Content-Type': 'application/json' })
-      res.end(JSON.stringify({ error: '未授权' }))
-      return
-    }
-    const code = generatePairCode(deviceId)
-    res.writeHead(200, { 'Content-Type': 'application/json' })
-    res.end(JSON.stringify({ code, expiresAt: Date.now() + 10 * 60 * 1000 }))
-    return
-  }
-
   res.writeHead(404, { 'Content-Type': 'application/json' })
   res.end(JSON.stringify({ error: `未知端点: ${pathname}` }))
 })
 
-// ===== WebSocket Server（消息中转）=====
+// ===== WebSocket Server（消息中转 + 配对回程）=====
 
 const wss = new WebSocketServer({ server, path: '/connect' })
 
@@ -262,39 +239,69 @@ wss.on('connection', (ws, req) => {
   const url = new URL(req.url, `http://localhost:${config.port}`)
   const token = url.searchParams.get('token')
   const role = url.searchParams.get('role') // 'pc' or 'mobile'
+  const deviceId = url.searchParams.get('deviceId')
 
   if (!token || !role) {
     ws.close(4001, '缺少 token 或 role')
     return
   }
 
-  const deviceId = validateToken(token)
-  if (!deviceId) {
-    ws.close(4002, 'Token 无效')
+  // ---- 电脑端：信任其出示的 token（= remoteToken），登记为权威 ----
+  if (role === 'pc') {
+    if (!deviceId) {
+      ws.close(4003, '缺少 deviceId')
+      return
+    }
+    pcTokens.set(deviceId, token)
+    pcSockets.set(deviceId, ws)
+
+    const conn = getOrCreateConnection(deviceId)
+    conn.lastSeen = Date.now()
+    if (conn.pc) conn.pc.terminate() // 踢掉旧连接
+    conn.pc = ws
+    conn.deviceId = deviceId
+
+    log('info', `PC connected: device=${deviceId.slice(0, 8)}, mobile=${!!conn.mobile}`)
+    notifyPeer(conn, 'pc', deviceId)
+    bindSocket(ws, conn, 'pc', deviceId)
     return
   }
 
-  const conn = getOrCreateConnection(deviceId)
-  conn.lastSeen = Date.now()
-
-  // 注册连接
-  if (role === 'pc') {
-    if (conn.pc) conn.pc.terminate() // 踢掉旧连接
-    conn.pc = ws
-  } else {
+  // ---- 手机端：必须出示与电脑一致的 token ----
+  if (role === 'mobile') {
+    if (!deviceId || pcTokens.get(deviceId) !== token) {
+      ws.close(4002, 'Token 无效或设备不匹配')
+      return
+    }
+    const conn = getOrCreateConnection(deviceId)
+    conn.lastSeen = Date.now()
     if (conn.mobile) conn.mobile.terminate()
     conn.mobile = ws
+    conn.deviceId = deviceId
+
+    log('info', `Mobile connected: device=${deviceId.slice(0, 8)}, pc=${!!conn.pc}`)
+    notifyPeer(conn, 'mobile', deviceId)
+    bindSocket(ws, conn, 'mobile', deviceId)
+    return
   }
 
-  log('info', `${role.toUpperCase()} connected: device=${deviceId.slice(0, 8)}, pc=${!!conn.pc}, mobile=${!!conn.mobile}`)
+  // 未知角色
+  ws.close(4004, '未知 role')
+})
 
-  // 通知对端
-  const notify = { type: 'status', data: { event: `${role}_connected`, pc: !!conn.pc, mobile: !!conn.mobile }, timestamp: Date.now() }
+function notifyPeer(conn, role, deviceId) {
+  const notify = {
+    type: 'status',
+    data: { event: `${role}_connected`, pc: !!conn.pc, mobile: !!conn.mobile },
+    timestamp: Date.now(),
+  }
   const target = role === 'pc' ? conn.mobile : conn.pc
   if (target && target.readyState === 1) {
     target.send(JSON.stringify(notify))
   }
+}
 
+function bindSocket(ws, conn, role, deviceId) {
   ws.on('message', (raw) => {
     conn.lastSeen = Date.now()
     try {
@@ -309,7 +316,17 @@ wss.on('connection', (ws, req) => {
         return
       }
 
-      // 路由消息到对端
+      // 电脑对"转发配对"请求的回程：写回 HTTPS res
+      if (
+        (msg.type === 'http_response' || msg.type === 'sse_chunk' ||
+         msg.type === 'sse_done' || msg.type === 'http_error') &&
+        msg.data && pendingHttp.has(msg.data.requestId)
+      ) {
+        handlePendingHttp(msg)
+        return
+      }
+
+      // 其余消息走 pc↔mobile 中转
       routeMessage(deviceId, role, msg)
     } catch (err) {
       log('warn', `Message parse error: ${err.message}`)
@@ -317,12 +334,19 @@ wss.on('connection', (ws, req) => {
   })
 
   ws.on('close', () => {
-    if (role === 'pc' && conn.pc === ws) conn.pc = null
+    if (role === 'pc' && conn.pc === ws) {
+      conn.pc = null
+      pcSockets.delete(deviceId)
+      pcTokens.delete(deviceId)
+    }
     if (role === 'mobile' && conn.mobile === ws) conn.mobile = null
     log('info', `${role.toUpperCase()} disconnected: device=${deviceId.slice(0, 8)}, pc=${!!conn.pc}, mobile=${!!conn.mobile}`)
 
-    // 通知对端
-    const notify = { type: 'status', data: { event: `${role}_disconnected`, pc: !!conn.pc, mobile: !!conn.mobile }, timestamp: Date.now() }
+    const notify = {
+      type: 'status',
+      data: { event: `${role}_disconnected`, pc: !!conn.pc, mobile: !!conn.mobile },
+      timestamp: Date.now(),
+    }
     const target = role === 'pc' ? conn.mobile : conn.pc
     if (target && target.readyState === 1) {
       target.send(JSON.stringify(notify))
@@ -330,9 +354,9 @@ wss.on('connection', (ws, req) => {
   })
 
   ws.on('error', (err) => {
-    log('error', `WS error: ${err.message}`)
+    log('error', `WS error (${role}): ${err.message}`)
   })
-})
+}
 
 // ===== 启动 =====
 

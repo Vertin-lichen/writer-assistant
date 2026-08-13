@@ -49,7 +49,7 @@ function startRelayClient() {
 
 function connect(token, deviceId, relayServer) {
   const wsUrl = relayServer.replace(/^http/, 'ws').replace(/\/+$/, '') + '/connect'
-  const url = `${wsUrl}?token=${token}&role=pc`
+  const url = `${wsUrl}?token=${token}&role=pc&deviceId=${encodeURIComponent(deviceId)}`
 
   console.log(`[relay] connecting to ${relayServer}...`)
 
