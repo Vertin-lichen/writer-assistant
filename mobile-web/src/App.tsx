@@ -5,8 +5,9 @@ import { WritingView } from './views/WritingView'
 import { ChaptersView } from './views/ChaptersView'
 import { CardsView } from './views/CardsView'
 import { InspirationsView } from './views/InspirationsView'
+import { ChatView } from './views/ChatView'
 
-type Tab = 'writing' | 'chapters' | 'cards' | 'inspirations'
+type Tab = 'writing' | 'chapters' | 'cards' | 'inspirations' | 'chat'
 
 export default function App() {
   const [paired, setPaired] = useState(() => !!getToken())
@@ -61,6 +62,7 @@ export default function App() {
         {tab === 'chapters' && <ChaptersView />}
         {tab === 'cards' && <CardsView />}
         {tab === 'inspirations' && <InspirationsView />}
+        {tab === 'chat' && <ChatView />}
       </main>
 
       {/* 底部 Tab 导航 */}
@@ -69,6 +71,7 @@ export default function App() {
         <TabButton active={tab === 'chapters'} onClick={() => setTab('chapters')} label="章节" icon="📖" />
         <TabButton active={tab === 'cards'} onClick={() => setTab('cards')} label="卡片" icon="🗂" />
         <TabButton active={tab === 'inspirations'} onClick={() => setTab('inspirations')} label="灵感" icon="💡" />
+        <TabButton active={tab === 'chat'} onClick={() => setTab('chat')} label="对话" icon="💬" />
       </nav>
     </div>
   )

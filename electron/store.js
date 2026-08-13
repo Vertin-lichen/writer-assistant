@@ -54,7 +54,7 @@ const store = new Store({
       activeProfileId: '',
       autoFailover: false,
       // 联网检索（百度千帆 AI 搜索）
-      searchEnabled: false,
+      searchEnabled: true,
       baiduSearchApiKey: '',
       searchTopK: 8,
       searchBudget: 3,
@@ -63,8 +63,8 @@ const store = new Store({
       fetchMaxChars: 6000,
       searchRecencyFilter: '',
       searchPlannerEnabled: false,
-      // 灵感笔记自由访问（默认关闭）
-      inspirationFreeAccess: false,
+      // 灵感笔记自由访问（默认开启）
+      inspirationFreeAccess: true,
     },
   },
 })
