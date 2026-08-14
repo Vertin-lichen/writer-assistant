@@ -18,6 +18,7 @@ import {
   getToken,
   getServerUrl,
   getDeviceId,
+  normalizeServerUrl,
 } from './client'
 import { streamSSE as httpStream, SSEHandlers } from './sse'
 import { RelaySocket } from './ws'
@@ -134,12 +135,11 @@ function isPrivateHost(host: string): boolean {
 }
 
 function toHttpUrl(serverUrl: string): string {
-  return serverUrl.startsWith('http') ? serverUrl : `http://${serverUrl}`
+  return normalizeServerUrl(serverUrl)
 }
 
 function toWsUrl(serverUrl: string): string {
-  const base = toHttpUrl(serverUrl)
-  return base.replace(/^https?/, 'wss').replace(/\/+$/, '') + '/connect'
+  return normalizeServerUrl(serverUrl).replace(/^https?/, 'wss') + '/connect'
 }
 
 let activeTransport: Transport | null = null

@@ -46,11 +46,12 @@ export function PairView({ onPaired }: Props) {
             type="text"
             value={serverUrl}
             onChange={(e) => setServerUrl(e.target.value)}
-            placeholder="如 192.168.1.109:17530"
+            placeholder="如 https://relay.luolichen.top"
             className="w-full px-3 py-2.5 border border-gray-300 rounded-lg text-base focus:outline-none focus:border-primary"
             autoCapitalize="off"
             autoCorrect="off"
           />
+          <p className="text-xs text-gray-400 mt-1">填中继服务器地址（不含 /test 路径）；局域网直连填电脑内网 IP:17530。</p>
         </div>
 
         <div>

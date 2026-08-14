@@ -49,10 +49,27 @@ export function clearAuth() {
   } catch {}
 }
 
+/**
+ * 规范化服务器地址：统一为 origin（协议 + 主机 + 端口），丢弃路径。
+ * 用户常把 PWA 页面地址（如 https://relay.luolichen.top/test/）误填为服务器地址，
+ * 导致 /api/pair 变成 /test//api/pair 被 nginx 静态目录返回 404。这里剥掉 /test 等路径。
+ */
+export function normalizeServerUrl(raw: string): string {
+  let s = (raw || '').trim()
+  if (!s) return s
+  if (!/^https?:\/\//i.test(s)) s = `http://${s}`
+  try {
+    const u = new URL(s)
+    return `${u.protocol}//${u.host}`
+  } catch {
+    return s
+  }
+}
+
 function getBaseUrl(): string {
   const server = getServerUrl()
   if (!server) throw new Error('未配置服务器地址')
-  return server.startsWith('http') ? server : `http://${server}`
+  return normalizeServerUrl(server)
 }
 
 /**
@@ -112,7 +129,7 @@ export async function post<T>(path: string, body?: unknown): Promise<T> {
  * 配对（无需 Token）
  */
 export async function pair(serverUrl: string, code: string) {
-  const baseUrl = serverUrl.startsWith('http') ? serverUrl : `http://${serverUrl}`
+  const baseUrl = normalizeServerUrl(serverUrl)
   const resp = await fetch(`${baseUrl}/api/pair`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -131,7 +148,7 @@ export async function pair(serverUrl: string, code: string) {
  * 健康检查（无需 Token）
  */
 export async function checkHealth(serverUrl: string) {
-  const baseUrl = serverUrl.startsWith('http') ? serverUrl : `http://${serverUrl}`
+  const baseUrl = normalizeServerUrl(serverUrl)
   const resp = await fetch(`${baseUrl}/api/health`)
   if (!resp.ok) throw new Error(`健康检查失败: ${resp.status}`)
   return resp.json()
