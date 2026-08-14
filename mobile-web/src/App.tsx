@@ -1,12 +1,12 @@
 import { useState, useEffect, useCallback } from 'react'
-import { getToken, clearAuth, checkHealth, pair, getServerUrl } from './api/client'
+import { getToken, clearAuth, pair, getServerUrl } from './api/client'
 import { PairView } from './views/PairView'
 import { WritingView } from './views/WritingView'
 import { ChaptersView } from './views/ChaptersView'
 import { CardsView } from './views/CardsView'
 import { InspirationsView } from './views/InspirationsView'
 import { ChatView } from './views/ChatView'
-import { ensureConnected, getMode, resetTransport } from './api/transport'
+import { ensureConnected, getMode, resetTransport, get, onRelayStatus } from './api/transport'
 
 type Tab = 'writing' | 'chapters' | 'cards' | 'inspirations' | 'chat'
 
@@ -16,16 +16,25 @@ export default function App() {
   const [online, setOnline] = useState(false)
   const [mode, setMode] = useState<'lan' | 'relay' | null>(null)
 
-  // 检查连接状态
+  // 检查连接状态（P0-1：真实数据通路探测，而非仅 relay 健康检查）
+  // 经传输层走完 手机→(直连/relay)→电脑17530 并校验鉴权；成功才视为"在线"。
   const checkStatus = useCallback(async () => {
     const server = getServerUrl()
-    if (!server) return
+    if (!server) { setOnline(false); return }
     try {
-      await checkHealth(server)
+      await get('/api/settings')
       setOnline(true)
     } catch {
       setOnline(false)
     }
+  }, [])
+
+  // P0-3：订阅 relay 下发的 PC 离线/上线事件，即时更新状态栏
+  useEffect(() => {
+    onRelayStatus((event) => {
+      if (event === 'pc_disconnected') setOnline(false)
+      // pc_connected 由下一次 30s 探活或即时请求自然恢复 online
+    })
   }, [])
 
   useEffect(() => {

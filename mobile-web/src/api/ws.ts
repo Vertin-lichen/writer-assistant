@@ -8,7 +8,11 @@
  *     · sse_chunk    { requestId, chunk }            → SSE data 行（已去 'data: ' 前缀）
  *     · sse_done     { requestId }                  → 流结束
  *     · http_error   { requestId, error }           → 电脑端处理失败
+ *     · status       { event:'pc_connected'|'pc_disconnected', ... } → 对端状态变化
  * - 断线指数退避重连；重连期间在途请求会被 reject。
+ * - P0-2：每个请求带超时（默认 15s），期间有消息到达会续期，避免把长流式误杀；
+ *         超时则拒绝所有在途请求并触发 onStale（传输层重建）。
+ * - P0-3：不再丢弃 relay 下发的 status 事件，经 onStatus 上抛（PC 离线感知）。
  */
 
 export interface WsRequestHandlers {
@@ -18,11 +22,19 @@ export interface WsRequestHandlers {
   onError?: (err: Error) => void
 }
 
+export interface RelayStatus {
+  event?: string
+  pc?: boolean
+  mobile?: boolean
+  [key: string]: unknown
+}
+
 interface Pending {
   handlers?: WsRequestHandlers
   resolve: () => void
   reject: (e: Error) => void
   done: boolean
+  timer?: ReturnType<typeof setTimeout>
 }
 
 export class RelaySocket {
@@ -37,6 +49,14 @@ export class RelaySocket {
   private openResolvers: Array<() => void> = []
   private openRejecters: Array<(e: Error) => void> = []
   private backoff = 1000
+
+  /** 链路劣化（请求超时 / 断线）时由外部触发传输层重建 */
+  onStale?: () => void
+  /** relay 下发的 status 事件（如 pc_disconnected） */
+  onStatus?: (data: RelayStatus) => void
+
+  /** 请求超时（毫秒）。期间有消息到达会续期，避免长流式被误杀。 */
+  requestTimeoutMs = 15000
 
   constructor(url: string, token: string, deviceId: string) {
     this.url = url
@@ -109,7 +129,11 @@ export class RelaySocket {
       this.sendRaw({ type: 'pong' })
       return
     }
-    if (msg.type === 'status') return
+    // P0-3：不再丢弃 status 事件，上抛给上层（PC 离线感知）
+    if (msg.type === 'status') {
+      this.onStatus?.(msg.data || {})
+      return
+    }
 
     const data = msg.data
     if (!data) return
@@ -117,6 +141,9 @@ export class RelaySocket {
     if (!rid) return
     const p = this.pending.get(rid)
     if (!p) return
+
+    // 收到该请求的任何消息 → 续期超时（避免长流式被 15s 误杀）
+    this.renewTimer(p)
 
     if (msg.type === 'http_response') {
       p.handlers?.onJson?.(data.body)
@@ -132,9 +159,21 @@ export class RelaySocket {
     }
   }
 
+  /** 为该请求重新设定超时；只要链路持续有消息，就不会被判定为超时 */
+  private renewTimer(p: Pending) {
+    if (p.timer) clearTimeout(p.timer)
+    p.timer = setTimeout(() => {
+      // 超时：链路劣化，拒绝所有在途请求并触发传输层重建
+      this.failPending(new Error('中转响应超时'))
+      this.close()
+      this.onStale?.()
+    }, this.requestTimeoutMs)
+  }
+
   private finish(p: Pending) {
     if (p.done) return
     p.done = true
+    if (p.timer) clearTimeout(p.timer)
     p.resolve()
   }
 
@@ -142,13 +181,14 @@ export class RelaySocket {
     for (const p of this.pending.values()) {
       if (!p.done) {
         p.done = true
+        if (p.timer) clearTimeout(p.timer)
         p.reject(err)
       }
     }
     this.pending.clear()
   }
 
-  /** 发起一次请求；resolve 于响应完成（http_response / sse_done）或 reject 于错误/断开 */
+  /** 发起一次请求；resolve 于响应完成（http_response / sse_done）或 reject 于错误/断开/超时 */
   request(method: string, path: string, body: unknown, handlers?: WsRequestHandlers): Promise<void> {
     return new Promise((resolve, reject) => {
       if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
@@ -157,7 +197,13 @@ export class RelaySocket {
       }
       const requestId =
         Math.random().toString(36).slice(2) + Date.now().toString(36) + Math.random().toString(36).slice(2)
-      this.pending.set(requestId, { handlers, resolve, reject, done: false })
+      const timer = setTimeout(() => {
+        // 超时：链路劣化，拒绝所有在途请求并触发重建
+        this.failPending(new Error('中转响应超时'))
+        this.close()
+        this.onStale?.()
+      }, this.requestTimeoutMs)
+      this.pending.set(requestId, { handlers, resolve, reject, done: false, timer })
       this.sendRaw({ type: 'http_request', data: { path, method, body, requestId } })
     })
   }
@@ -177,6 +223,10 @@ export class RelaySocket {
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer)
       this.reconnectTimer = null
+    }
+    // 清理所有在途请求的计时器，避免泄漏
+    for (const p of this.pending.values()) {
+      if (p.timer) clearTimeout(p.timer)
     }
     if (this.ws) this.ws.close()
   }

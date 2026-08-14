@@ -93,7 +93,51 @@ app.whenReady().then(() => {
 
   // 远程访问：IPC 供桌面端 UI 调用
   ipcMain.handle('remote:generatePairCode', () => createPairCode())
-  ipcMain.handle('remote:getStatus', () => getRemoteConfig())
+  // P0-5：在 getRemoteConfig 基础上补充"真实探活"——
+  // 本地 17530 是否真能服务手机 + relay 的 pcConnected（电脑是否真经服务器连着）。
+  ipcMain.handle('remote:getStatus', async () => {
+    const base = getRemoteConfig()
+    const out = {
+      ...base,
+      localHealthy: null,
+      localDetail: null,
+      relayPcConnected: null,
+    }
+    // 本地 17530 探活（手机取数的最后一跳）
+    try {
+      const ctrl = new AbortController()
+      const t = setTimeout(() => ctrl.abort(), 2000)
+      const r = await fetch('http://localhost:17530/api/health', { signal: ctrl.signal })
+      clearTimeout(t)
+      if (r.ok) {
+        const j = await r.json()
+        out.localHealthy = true
+        out.localDetail = { deviceId: j.deviceId, hasToken: j.hasToken }
+      } else {
+        out.localHealthy = false
+      }
+    } catch {
+      out.localHealthy = false
+    }
+    // relay 探活（电脑是否真经服务器连着；pcConnected>=1 才是真在线）
+    if (base.relayServer) {
+      try {
+        const u = new URL(String(base.relayServer).trim())
+        const origin = `${u.protocol}//${u.host}`
+        const ctrl = new AbortController()
+        const t = setTimeout(() => ctrl.abort(), 3000)
+        const r = await fetch(`${origin}/api/health`, { signal: ctrl.signal })
+        clearTimeout(t)
+        if (r.ok) {
+          const j = await r.json()
+          out.relayPcConnected = j.pcConnected
+        }
+      } catch {
+        out.relayPcConnected = null
+      }
+    }
+    return out
+  })
   ipcMain.handle('remote:revoke', () => { revokeToken(); return true })
   // 章节变更 → 广播到渲染端（小说列表自动刷新）
   setChapterBroadcast(() => {

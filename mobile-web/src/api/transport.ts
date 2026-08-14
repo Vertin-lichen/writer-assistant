@@ -145,6 +145,18 @@ function toWsUrl(serverUrl: string): string {
 let activeTransport: Transport | null = null
 let activeMode: TransportMode | null = null
 
+// ===== relay status 事件上抛（供 UI 即时感知 PC 离线）=====
+let relayStatusListener: ((event: string) => void) | null = null
+
+/** 注册 relay status 监听（如 'pc_disconnected' / 'pc_connected'） */
+export function onRelayStatus(fn: (event: string) => void) {
+  relayStatusListener = fn
+}
+
+function notifyRelayStatus(event: string) {
+  relayStatusListener?.(event)
+}
+
 export function getMode(): TransportMode | null {
   return activeMode
 }
@@ -181,6 +193,21 @@ export async function ensureConnected(): Promise<Transport> {
 
   // 公网/中继地址：经 WS 透传
   const socket = new RelaySocket(toWsUrl(serverUrl), token, deviceId)
+  // P0-2：链路劣化（请求超时）→ 关闭当前 socket 并重建传输层
+  socket.onStale = () => {
+    try { socket.close() } catch { /* noop */ }
+    resetTransport()
+  }
+  // P0-3：relay 下发 PC 离线/上线事件 → 重建 + 通知 UI
+  socket.onStatus = (data) => {
+    if (data.event === 'pc_disconnected') {
+      try { socket.close() } catch { /* noop */ }
+      resetTransport()
+      notifyRelayStatus('pc_disconnected')
+    } else if (data.event === 'pc_connected') {
+      notifyRelayStatus('pc_connected')
+    }
+  }
   await socket.connect()
   activeTransport = new WSTransport(socket)
   activeMode = 'relay'

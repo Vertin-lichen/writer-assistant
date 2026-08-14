@@ -7,7 +7,16 @@ declare global {
     api: {
       remote: {
         generatePairCode: () => Promise<{ code: string; expiresAt: number; deviceId: string }>
-        getStatus: () => Promise<{ deviceId: string; relayServer: string; remoteEnabled: boolean; remoteMode: string; hasToken: boolean }>
+        getStatus: () => Promise<{
+          deviceId: string
+          relayServer: string
+          remoteEnabled: boolean
+          remoteMode: string
+          hasToken: boolean
+          localHealthy: boolean | null
+          localDetail: { deviceId?: string; hasToken?: boolean } | null
+          relayPcConnected: number | null
+        }>
         revoke: () => Promise<boolean>
       }
     }
@@ -15,7 +24,16 @@ declare global {
 }
 
 export function RemoteAccessSection() {
-  const [status, setStatus] = useState<{ deviceId: string; relayServer: string; remoteEnabled: boolean; remoteMode: string; hasToken: boolean } | null>(null)
+  const [status, setStatus] = useState<{
+    deviceId: string
+    relayServer: string
+    remoteEnabled: boolean
+    remoteMode: string
+    hasToken: boolean
+    localHealthy: boolean | null
+    localDetail: { deviceId?: string; hasToken?: boolean } | null
+    relayPcConnected: number | null
+  } | null>(null)
   const [pairCode, setPairCode] = useState<string | null>(null)
   const [pairExpiry, setPairExpiry] = useState<number | null>(null)
   const [loading, setLoading] = useState(false)
@@ -80,10 +98,34 @@ export function RemoteAccessSection() {
           <span className="text-gray-500">设备 ID</span>
           <span className="text-gray-700 font-mono">{status?.deviceId?.slice(0, 12) || '...'}</span>
         </div>
+        {/* P0-5：本机 17530 真实探活（手机取数的最后一跳），不再假绿 */}
         <div className="flex justify-between text-xs">
-          <span className="text-gray-500">本机服务</span>
-          <span className="text-green-600">运行中 (端口 17530)</span>
+          <span className="text-gray-500">本机服务 (17530)</span>
+          <span className={
+            status?.localHealthy === true ? 'text-green-600'
+              : status?.localHealthy === false ? 'text-red-600'
+                : 'text-gray-400'
+          }>
+            {status?.localHealthy === true ? '✓ 在线，可服务手机'
+              : status?.localHealthy === false ? '✗ 未响应（应用可能被挂起）'
+                : '探测中...'}
+          </span>
         </div>
+        {/* P0-5：relay 真实 pcConnected（电脑是否真经服务器连着） */}
+        {status?.relayServer ? (
+          <div className="flex justify-between text-xs">
+            <span className="text-gray-500">中转服务器</span>
+            <span className={
+              status?.relayPcConnected != null
+                ? (status.relayPcConnected >= 1 ? 'text-green-600' : 'text-red-600')
+                : 'text-gray-400'
+            }>
+              {status?.relayPcConnected != null
+                ? (status.relayPcConnected >= 1 ? `✓ 电脑已连接 (${status.relayPcConnected})` : '✗ 电脑未连接')
+                : '探测中...'}
+            </span>
+          </div>
+        ) : null}
         <div className="flex justify-between text-xs">
           <span className="text-gray-500">配对状态</span>
           <span className={status?.hasToken ? 'text-green-600' : 'text-gray-400'}>

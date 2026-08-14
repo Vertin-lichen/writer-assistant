@@ -79,7 +79,24 @@ function routeMessage(fromDeviceId, fromRole, message) {
     target.send(JSON.stringify(message))
     log('debug', `Routed msg seq=${message.seq} to ${fromRole === 'pc' ? 'mobile' : 'pc'}`)
   } else {
-    log('debug', `Target not connected, buffered msg seq=${message.seq}`)
+    // P0-4：目标（PC）不在时，不让手机请求永久挂起
+    // 手机 → PC 的 http_request 若 PC 缺席，立即回 503（电脑离线），手机侧 15s 超时也会兜底。
+    // 这样手机"状态绿但取不到数据"的假连接窗口被压缩到秒级。
+    if (fromRole === 'mobile' && message.type === 'http_request' && message.data && message.data.requestId) {
+      const rid = message.data.requestId
+      const mobile = conn.mobile
+      if (mobile && mobile.readyState === 1) {
+        mobile.send(JSON.stringify({
+          type: 'http_error',
+          data: { requestId: rid, error: '电脑离线，无法处理请求（请确认电脑端作家助手已启动）' },
+        }))
+        log('info', `Mobile request ${rid.slice(0, 8)} rejected: PC not connected`)
+      }
+      // 该请求无需缓冲（不会再有 PC 消费它），从缓冲移除避免重放
+      conn.buffer = conn.buffer.filter((m) => m !== message)
+    } else {
+      log('debug', `Target not connected, buffered msg seq=${message.seq}`)
+    }
   }
 }
 
