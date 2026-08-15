@@ -22,7 +22,8 @@ export function PairView({ onPaired }: Props) {
 
     try {
       const result = await pair(serverUrl.trim(), code.trim())
-      setAuth(result.token, serverUrl.trim(), result.deviceId)
+      // C1：配对时一并持久化电脑内网 IP（lanIp），供在家优先走局域网直连、离家自动切中转
+      setAuth(result.token, serverUrl.trim(), result.deviceId, result.lanIp || '')
       onPaired()
     } catch (err) {
       setError(err instanceof Error ? err.message : '配对失败')

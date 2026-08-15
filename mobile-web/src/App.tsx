@@ -6,7 +6,7 @@ import { ChaptersView } from './views/ChaptersView'
 import { CardsView } from './views/CardsView'
 import { InspirationsView } from './views/InspirationsView'
 import { ChatView } from './views/ChatView'
-import { ensureConnected, getMode, resetTransport, get, onRelayStatus } from './api/transport'
+import { ensureConnected, getMode, resetTransport, get, onRelayStatus, maybeRoam, isStreaming } from './api/transport'
 
 type Tab = 'writing' | 'chapters' | 'cards' | 'inspirations' | 'chat'
 
@@ -45,7 +45,10 @@ export default function App() {
         .catch(() => setMode(null))
     }
     const interval = setInterval(() => {
-      if (paired) checkStatus()
+      if (!paired) return
+      // C3：环境切换漫游重算——LAN⇔relay 自动切换（避开打断在途流式输出）
+      maybeRoam(isStreaming())
+      checkStatus()
     }, 30000)
     return () => clearInterval(interval)
   }, [paired, checkStatus])

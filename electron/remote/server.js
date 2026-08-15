@@ -17,6 +17,7 @@
  */
 
 const http = require('http')
+const os = require('os')
 const { URL } = require('url')
 const { store, generateId } = require('../store')
 const { handleWriting } = require('./writingHandler')
@@ -175,7 +176,7 @@ function handleDataRoutes(req, res, pathname) {
 // ===== 配对端点 =====
 
 async function handlePair(req, res, pathname) {
-  // POST /api/pair { code } → { token, deviceId }
+  // POST /api/pair { code } → { token, deviceId, lanIp }
   if (req.method === 'POST' && pathname === '/api/pair') {
     const body = await parseBody(req)
     const code = String(body.code || '').trim()
@@ -190,10 +191,37 @@ async function handlePair(req, res, pathname) {
     if (!deviceId) return sendJson(res, 401, { error: '配对码消费失败' })
 
     const token = issueToken(deviceId)
-    return sendJson(res, 200, { token, deviceId, expiresIn: 90 * 24 * 60 * 60 })
+    // C1：下发电脑内网 IPv4，供手机端在家优先走局域网直连（LAN⇔relay 漫游）
+    const lanIp = getLanIpv4()
+    return sendJson(res, 200, { token, deviceId, expiresIn: 90 * 24 * 60 * 60, lanIp })
   }
 
   return false
+}
+
+/**
+ * 取电脑内网 IPv4（过滤回环/虚拟网卡/链路本地）。
+ * 用于 /api/pair 下发给手机端，使其在家优先走局域网直连。
+ */
+function getLanIpv4() {
+  try {
+    const ifaces = os.networkInterfaces()
+    for (const name of Object.keys(ifaces)) {
+      const list = ifaces[name]
+      if (!list) continue
+      for (const ni of list) {
+        if (ni.family !== 'IPv4' || ni.internal) continue
+        // 跳过虚拟网卡（常见虚拟平台前缀）
+        if (/^(Virtual|VMware|Hyper-V|vEthernet|docker|br-|vboxnet)/i.test(name)) continue
+        const ip = ni.address
+        // 仅返回私有网段（家用/办公局域网）
+        if (/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip)) return ip
+      }
+    }
+  } catch {
+    /* noop */
+  }
+  return ''
 }
 
 // ===== SSE 流式对话 =====

@@ -18,6 +18,7 @@ import {
   getToken,
   getServerUrl,
   getDeviceId,
+  getLanIp,
   normalizeServerUrl,
 } from './client'
 import { streamSSE as httpStream, SSEHandlers } from './sse'
@@ -142,8 +143,41 @@ function toWsUrl(serverUrl: string): string {
   return normalizeServerUrl(serverUrl).replace(/^https?/, 'wss') + '/connect'
 }
 
+/** 探测局域网直连是否可达（200ms 超时） */
+async function probeLan(lanIp: string): Promise<boolean> {
+  try {
+    const ctrl = new AbortController()
+    const timer = setTimeout(() => ctrl.abort(), 200)
+    const resp = await fetch(`http://${lanIp}:17530/api/health`, { signal: ctrl.signal })
+    clearTimeout(timer)
+    return resp.ok
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 计算期望链路模式（P2 真·双重连接漫游）：
+ *   - 若配对时下发过局域网地址（lanIp）：LAN 可达则优先 'lan'（低延迟），否则 'relay'（兜底）。
+ *   - 否则向后兼容：按"配对地址是否为私网"判定（旧配对无 lanIp 的情况）。
+ * 不做网络请求（仅用于快速判定兜底），实时可达性由 probeLan 决定。
+ */
+function computeDesiredMode(): { mode: TransportMode; lanIp?: string; serverUrl: string } {
+  const serverUrl = getServerUrl() || ''
+  const lanIp = getLanIp() || undefined
+  if (lanIp) {
+    return { mode: 'lan', lanIp, serverUrl }
+  }
+  const host = (() => {
+    try { return new URL(toHttpUrl(serverUrl)).hostname } catch { return serverUrl }
+  })()
+  return { mode: isPrivateHost(host) ? 'lan' : 'relay', serverUrl }
+}
+
 let activeTransport: Transport | null = null
 let activeMode: TransportMode | null = null
+let activeLanIp: string | null = null
+let activeStreams = 0
 
 // ===== relay status 事件上抛（供 UI 即时感知 PC 离线）=====
 let relayStatusListener: ((event: string) => void) | null = null
@@ -161,37 +195,8 @@ export function getMode(): TransportMode | null {
   return activeMode
 }
 
-export async function ensureConnected(): Promise<Transport> {
-  if (activeTransport) return activeTransport
-
-  const serverUrl = getServerUrl()
-  const token = getToken()
-  const deviceId = getDeviceId()
-  if (!serverUrl) throw new Error('未配置服务器地址')
-  if (!token) throw new Error('未配对，请先配对连接')
-  if (!deviceId) throw new Error('缺少 deviceId，请重新配对')
-
-  const httpUrl = toHttpUrl(serverUrl)
-  const host = new URL(httpUrl).hostname
-  const lan = isPrivateHost(host)
-
-  if (lan) {
-    // 局域网直连优先：200ms 探测 health
-    try {
-      const ctrl = new AbortController()
-      const timer = setTimeout(() => ctrl.abort(), 200)
-      const resp = await fetch(`${httpUrl}/api/health`, { signal: ctrl.signal })
-      clearTimeout(timer)
-      if (!resp.ok) throw new Error('health 非 200')
-    } catch {
-      throw new Error('局域网不可达，请改用中转服务器地址重新配对')
-    }
-    activeTransport = new HttpTransport()
-    activeMode = 'lan'
-    return activeTransport
-  }
-
-  // 公网/中继地址：经 WS 透传
+/** 构建一条 relay 传输（含 P0-2/3 自愈回调）并连接。 */
+async function buildRelayTransport(serverUrl: string, token: string, deviceId: string): Promise<Transport> {
   const socket = new RelaySocket(toWsUrl(serverUrl), token, deviceId)
   // P0-2：链路劣化（请求超时）→ 关闭当前 socket 并重建传输层
   socket.onStale = () => {
@@ -209,8 +214,51 @@ export async function ensureConnected(): Promise<Transport> {
     }
   }
   await socket.connect()
-  activeTransport = new WSTransport(socket)
+  return new WSTransport(socket)
+}
+
+export async function ensureConnected(): Promise<Transport> {
+  if (activeTransport) return activeTransport
+
+  const serverUrl = getServerUrl()
+  const token = getToken()
+  const deviceId = getDeviceId()
+  if (!serverUrl) throw new Error('未配置服务器地址')
+  if (!token) throw new Error('未配对，请先配对连接')
+  if (!deviceId) throw new Error('缺少 deviceId，请重新配对')
+
+  const desired = computeDesiredMode()
+
+  // C2：LAN 优先（若配对下发过 lanIp）
+  if (desired.lanIp && (await probeLan(desired.lanIp))) {
+    activeTransport = new HttpTransport()
+    activeMode = 'lan'
+    activeLanIp = desired.lanIp
+    return activeTransport
+  }
+
+  // 无 lanIp 且配对地址为私网（旧配对直连场景）：仍以 200ms 探测 health
+  if (!desired.lanIp && desired.mode === 'lan') {
+    try {
+      const ctrl = new AbortController()
+      const timer = setTimeout(() => ctrl.abort(), 200)
+      const resp = await fetch(`${toHttpUrl(serverUrl)}/api/health`, { signal: ctrl.signal })
+      clearTimeout(timer)
+      if (resp.ok) {
+        activeTransport = new HttpTransport()
+        activeMode = 'lan'
+        activeLanIp = null
+        return activeTransport
+      }
+    } catch {
+      // 落 relay 兜底
+    }
+  }
+
+  // 公网/中继地址（或 LAN 不可达兜底）：经 WS 透传
+  activeTransport = await buildRelayTransport(serverUrl, token, deviceId)
   activeMode = 'relay'
+  activeLanIp = desired.lanIp || null
   return activeTransport
 }
 
@@ -220,6 +268,29 @@ export function resetTransport() {
   }
   activeTransport = null
   activeMode = null
+  activeLanIp = null
+}
+
+/**
+ * C3：环境切换漫游重算。
+ * 在 30s 轮询里调用：若期望 mode 与当前 activeMode 不一致且当前无在途流式输出，则重建传输层。
+ * @param isStreaming 当前是否有进行中的流式输出（避免在途打断）
+ */
+export async function maybeRoam(isStreaming = false): Promise<void> {
+  if (isStreaming) return
+  const desired = computeDesiredMode()
+  // 期望模式：若配对下发过 lanIp 且局域网可达 → 'lan'，否则 'relay'（兜底）。
+  // 旧配对（无 lanIp）按配对地址私网性兜底，不可达时由下方统一回落 relay。
+  const wantMode: TransportMode = desired.lanIp && (await probeLan(desired.lanIp)) ? 'lan' : 'relay'
+
+  if (activeMode && wantMode === activeMode) return // 未变化
+  // 模式变化（LAN⇔relay）→ 重建
+  resetTransport()
+  try {
+    await ensureConnected()
+  } catch {
+    // 重建失败由上层 checkStatus 后续判定 online 状态
+  }
 }
 
 // ===== 门面（供视图调用）=====
@@ -241,5 +312,15 @@ export async function streamSSE(
   signal?: AbortSignal,
 ): Promise<void> {
   const t = await ensureConnected()
-  return t.streamSSE(path, body, handlers, signal)
+  activeStreams++
+  try {
+    return await t.streamSSE(path, body, handlers, signal)
+  } finally {
+    activeStreams = Math.max(0, activeStreams - 1)
+  }
+}
+
+/** 是否有进行中的流式输出（供漫游重算避开打断在途流）。 */
+export function isStreaming(): boolean {
+  return activeStreams > 0
 }

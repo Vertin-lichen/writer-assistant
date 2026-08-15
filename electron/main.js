@@ -428,7 +428,7 @@ const DEFAULT_SETTINGS = {
   activeProfileId: '',
   autoFailover: false,
   // 联网检索（百度千帆 AI 搜索）
-  searchEnabled: false,
+  searchEnabled: true,
   baiduSearchApiKey: '',
   searchTopK: 8,
   searchBudget: 3,
@@ -437,8 +437,8 @@ const DEFAULT_SETTINGS = {
   fetchMaxChars: 6000,
   searchRecencyFilter: '',
   searchPlannerEnabled: false,
-  // 灵感笔记自由访问（默认关闭）
-  inspirationFreeAccess: false,
+  // 灵感笔记自由访问（默认开启）
+  inspirationFreeAccess: true,
 }
 
 // 内置方案模板（与渲染端 src/types/index.ts 的 SILICONFLOW_PRESET / DEEPSEEK_PRESET 保持一致）

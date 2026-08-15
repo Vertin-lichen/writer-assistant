@@ -8,6 +8,7 @@
 const TOKEN_KEY = 'wa_token'
 const SERVER_KEY = 'wa_server'
 const DEVICE_ID_KEY = 'wa_device_id'
+const LAN_IP_KEY = 'wa_lan_ip'
 
 export function getToken(): string | null {
   try {
@@ -33,11 +34,25 @@ export function getDeviceId(): string | null {
   }
 }
 
-export function setAuth(token: string, serverUrl: string, deviceId?: string) {
+/** 电脑内网 IPv4（配对时由 /api/pair 下发）。存在时优先走局域网直连。 */
+export function getLanIp(): string | null {
+  try {
+    return localStorage.getItem(LAN_IP_KEY)
+  } catch {
+    return null
+  }
+}
+
+export function setAuth(token: string, serverUrl: string, deviceId?: string, lanIp?: string) {
   try {
     localStorage.setItem(TOKEN_KEY, token)
     localStorage.setItem(SERVER_KEY, serverUrl)
     if (deviceId) localStorage.setItem(DEVICE_ID_KEY, deviceId)
+    // lanIp 缺失时保留旧值（向后兼容）；显式传入 null/'' 才清除
+    if (lanIp !== undefined) {
+      if (lanIp) localStorage.setItem(LAN_IP_KEY, lanIp)
+      else localStorage.removeItem(LAN_IP_KEY)
+    }
   } catch {}
 }
 
@@ -46,6 +61,7 @@ export function clearAuth() {
     localStorage.removeItem(TOKEN_KEY)
     localStorage.removeItem(SERVER_KEY)
     localStorage.removeItem(DEVICE_ID_KEY)
+    localStorage.removeItem(LAN_IP_KEY)
   } catch {}
 }
 
