@@ -7,8 +7,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "electron:dev": "concurrently \"vite\" \"wait-on http://localhost:5173 && electron .\"",
-    "electron:dev:clean": "concurrently \"vite\" \"wait-on http://localhost:5173 && node electron/start.js\"",
+    "electron:dev": "concurrently \"vite\" \"wait-on http://localhost:3000 && electron .\"",
+    "electron:dev:clean": "concurrently \"vite\" \"wait-on http://localhost:3000 && node electron/start.js\"",
     "electron:build": "vite build && electron-builder",
     "preview": "vite preview"
   },

@@ -44,7 +44,7 @@ function createWindow() {
 
   const isDev = !app.isPackaged
   if (isDev) {
-    mainWindow.loadURL('http://localhost:5173')
+    mainWindow.loadURL('http://localhost:3000')
     // 开发模式自动打开 DevTools（detach 模式，独立窗口）
     mainWindow.webContents.once('dom-ready', () => {
       mainWindow.webContents.openDevTools({ mode: 'detach' })

@@ -17,6 +17,8 @@ export default defineConfig({
     },
   },
   server: {
-    port: 5173,
+    // 改用 3000：原 5173 落在 Windows 保留端口段 5141-5240 内，
+    // Node 绑定会报 EACCES（详见《作家助手_electron_dev_端口EACCES排查_20260817.md》）。
+    port: 3000,
   },
 })
