@@ -217,49 +217,69 @@ async function buildRelayTransport(serverUrl: string, token: string, deviceId: s
   return new WSTransport(socket)
 }
 
+let ensureLock: Promise<Transport> | null = null
+
+/**
+ * A1：并发单例锁 —— 任意时刻只允许一个建连流程在进行。
+ * 多个视图 / 30s 轮询并发触发 ensureConnected 时，复用同一个 in-flight Promise，
+ * 避免重复创建 WebSocket / 重复探测造成的连接风暴（根因 1.3.1）。
+ */
 export async function ensureConnected(): Promise<Transport> {
   if (activeTransport) return activeTransport
+  if (ensureLock) return ensureLock
 
-  const serverUrl = getServerUrl()
-  const token = getToken()
-  const deviceId = getDeviceId()
-  if (!serverUrl) throw new Error('未配置服务器地址')
-  if (!token) throw new Error('未配对，请先配对连接')
-  if (!deviceId) throw new Error('缺少 deviceId，请重新配对')
-
-  const desired = computeDesiredMode()
-
-  // C2：LAN 优先（若配对下发过 lanIp）
-  if (desired.lanIp && (await probeLan(desired.lanIp))) {
-    activeTransport = new HttpTransport()
-    activeMode = 'lan'
-    activeLanIp = desired.lanIp
-    return activeTransport
-  }
-
-  // 无 lanIp 且配对地址为私网（旧配对直连场景）：仍以 200ms 探测 health
-  if (!desired.lanIp && desired.mode === 'lan') {
+  ensureLock = (async () => {
     try {
-      const ctrl = new AbortController()
-      const timer = setTimeout(() => ctrl.abort(), 200)
-      const resp = await fetch(`${toHttpUrl(serverUrl)}/api/health`, { signal: ctrl.signal })
-      clearTimeout(timer)
-      if (resp.ok) {
-        activeTransport = new HttpTransport()
-        activeMode = 'lan'
-        activeLanIp = null
-        return activeTransport
-      }
-    } catch {
-      // 落 relay 兜底
-    }
-  }
+      const serverUrl = getServerUrl()
+      const token = getToken()
+      const deviceId = getDeviceId()
+      if (!serverUrl) throw new Error('未配置服务器地址')
+      if (!token) throw new Error('未配对，请先配对连接')
+      if (!deviceId) throw new Error('缺少 deviceId，请重新配对')
 
-  // 公网/中继地址（或 LAN 不可达兜底）：经 WS 透传
-  activeTransport = await buildRelayTransport(serverUrl, token, deviceId)
-  activeMode = 'relay'
-  activeLanIp = desired.lanIp || null
-  return activeTransport
+      const desired = computeDesiredMode()
+
+      // C2：LAN 优先（若配对下发过 lanIp）
+      if (desired.lanIp && (await probeLan(desired.lanIp))) {
+        const t = new HttpTransport()
+        activeTransport = t
+        activeMode = 'lan'
+        activeLanIp = desired.lanIp
+        return t
+      }
+
+      // 无 lanIp 且配对地址为私网（旧配对直连场景）：仍以 200ms 探测 health
+      if (!desired.lanIp && desired.mode === 'lan') {
+        try {
+          const ctrl = new AbortController()
+          const timer = setTimeout(() => ctrl.abort(), 200)
+          const resp = await fetch(`${toHttpUrl(serverUrl)}/api/health`, { signal: ctrl.signal })
+          clearTimeout(timer)
+          if (resp.ok) {
+            const t = new HttpTransport()
+            activeTransport = t
+            activeMode = 'lan'
+            activeLanIp = null
+            return t
+          }
+        } catch {
+          // 落 relay 兜底
+        }
+      }
+
+      // 公网/中继地址（或 LAN 不可达兜底）：经 WS 透传
+      const t = await buildRelayTransport(serverUrl, token, deviceId)
+      activeTransport = t
+      activeMode = 'relay'
+      activeLanIp = desired.lanIp || null
+      return t
+    } finally {
+      // 无论成功或失败都解除锁：失败则下次调用可重试，成功则 activeTransport 已就绪走快速路径
+      ensureLock = null
+    }
+  })()
+
+  return ensureLock
 }
 
 export function resetTransport() {
@@ -276,21 +296,41 @@ export function resetTransport() {
  * 在 30s 轮询里调用：若期望 mode 与当前 activeMode 不一致且当前无在途流式输出，则重建传输层。
  * @param isStreaming 当前是否有进行中的流式输出（避免在途打断）
  */
+// A2：漫游抖动抑制 —— 期望模式需连续保持 ROAM_DEBOUNCE_MS 才真正重建传输层，
+// 抑制 LAN⇔relay 链路抖动造成的反复 close/connect 风暴（根因 1.3.1 关联）。
+let roamPendingMode: TransportMode | null = null
+let roamSettleTimer: ReturnType<typeof setTimeout> | null = null
+const ROAM_DEBOUNCE_MS = 2000
+
 export async function maybeRoam(isStreaming = false): Promise<void> {
   if (isStreaming) return
   const desired = computeDesiredMode()
   // 期望模式：若配对下发过 lanIp 且局域网可达 → 'lan'，否则 'relay'（兜底）。
-  // 旧配对（无 lanIp）按配对地址私网性兜底，不可达时由下方统一回落 relay。
   const wantMode: TransportMode = desired.lanIp && (await probeLan(desired.lanIp)) ? 'lan' : 'relay'
 
-  if (activeMode && wantMode === activeMode) return // 未变化
-  // 模式变化（LAN⇔relay）→ 重建
-  resetTransport()
-  try {
-    await ensureConnected()
-  } catch {
-    // 重建失败由上层 checkStatus 后续判定 online 状态
+  // 当前已稳定匹配：清除任何待定的切换，避免无谓重建
+  if (activeMode && wantMode === activeMode) {
+    roamPendingMode = null
+    if (roamSettleTimer) { clearTimeout(roamSettleTimer); roamSettleTimer = null }
+    return
   }
+
+  // 尚未稳定：若与上次待定模式一致，说明仍在等待稳定窗口，不重复排期
+  if (roamPendingMode === wantMode) return
+  roamPendingMode = wantMode
+  if (roamSettleTimer) clearTimeout(roamSettleTimer)
+  roamSettleTimer = setTimeout(async () => {
+    roamSettleTimer = null
+    roamPendingMode = null
+    // 窗口到期再次确认仍不匹配才重建（期间若恢复则不动作）
+    const now = computeDesiredMode()
+    const confirm: TransportMode = now.lanIp && (await probeLan(now.lanIp)) ? 'lan' : 'relay'
+    if (activeMode === confirm) return
+    resetTransport()
+    ensureConnected().catch(() => {
+      // 重建失败由上层 checkStatus 后续判定 online 状态
+    })
+  }, ROAM_DEBOUNCE_MS)
 }
 
 // ===== 门面（供视图调用）=====

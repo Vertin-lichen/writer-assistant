@@ -49,6 +49,10 @@ export class RelaySocket {
   private openResolvers: Array<() => void> = []
   private openRejecters: Array<(e: Error) => void> = []
   private backoff = 1000
+  /** 首次握手超时（毫秒）。超时未建立则主动断开并重试，避免黑洞连接永久挂起（根因 1.3.3）。 */
+  connectTimeoutMs = 8000
+  /** 首次建连（含其快速重试）进行中；期间抑制内部退避重连，避免双路重连。 */
+  private initialConnectPending = false
 
   /** 链路劣化（请求超时 / 断线）时由外部触发传输层重建 */
   onStale?: () => void
@@ -64,11 +68,58 @@ export class RelaySocket {
     this.deviceId = deviceId
   }
 
-  /** 建立连接；首次握手成功 resolve，首次失败 reject */
+  /**
+   * A3：建立连接。首次握手成功 resolve；期间增加超时保护 + 首次失败快速重试一次，
+   * 避免瞬时抖动 / 黑洞连接导致直接放弃或永久挂起（根因 1.3.3）。
+   */
   connect(): Promise<void> {
-    return new Promise((resolve, reject) => {
-      this.openResolvers.push(resolve)
-      this.openRejecters.push(reject)
+    return this.connectWithRetry(1)
+  }
+
+  private connectWithRetry(attempt: number): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      // 已有可用 / 在建连接则直接复用其 open 事件，避免重复建连
+      if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
+        this.openResolvers.push(resolve)
+        this.openRejecters.push(reject)
+        return
+      }
+
+      let settled = false
+      let timer: ReturnType<typeof setTimeout>
+      const onResolve = () => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        resolve()
+      }
+      const onReject = (e: Error) => {
+        if (settled) return
+        if (attempt < 2) {
+          // 首次失败：快速重试一次（针对瞬时抖动 / 首启延迟），不进入退避
+          settled = true
+          clearTimeout(timer)
+          this.connectWithRetry(attempt + 1).then(resolve, reject)
+          return
+        }
+        settled = true
+        clearTimeout(timer)
+        // 首次建连彻底失败：停止内部退避重连（调用方会在下次请求时重建传输层）
+        this.closedByUser = true
+        reject(e)
+      }
+
+      this.openResolvers.push(onResolve)
+      this.openRejecters.push(onReject)
+      this.initialConnectPending = true
+
+      timer = setTimeout(() => {
+        // 握手超时：仍未 open 则主动断开，随后由 onclose 触发 reject（最终落入重建）
+        if (!this.everOpened && this.ws && this.ws.readyState !== WebSocket.OPEN) {
+          try { this.ws.close() } catch { /* noop */ }
+        }
+      }, this.connectTimeoutMs)
+
       this.doConnect()
     })
   }
@@ -88,6 +139,7 @@ export class RelaySocket {
 
     ws.onopen = () => {
       this.everOpened = true
+      this.initialConnectPending = false
       this.backoff = 1000
       const rs = this.openResolvers.splice(0)
       rs.forEach((r) => r())
@@ -100,7 +152,8 @@ export class RelaySocket {
         const rj = this.openRejecters.splice(0)
         rj.forEach((r) => r(new Error('中转服务器连接失败')))
       }
-      if (!this.closedByUser) this.scheduleReconnect()
+      // 首次建连进行中不触发内部退避重连（由 connect 自身的超时 / 快速重试负责），避免双路重连
+      if (!this.closedByUser && !this.initialConnectPending) this.scheduleReconnect()
       this.failPending(new Error('中转连接断开'))
     }
 

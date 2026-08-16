@@ -292,7 +292,12 @@ wss.on('connection', (ws, req) => {
     }
     const conn = getOrCreateConnection(deviceId)
     conn.lastSeen = Date.now()
-    if (conn.mobile) conn.mobile.terminate()
+    // A4：手机连接去重防御 —— 若已存在手机连接（多为多实例/重复连接，根因 1.3.1），
+    // 主动 terminate 旧连接并记录告警，避免同一 deviceId 出现多个 mobile 导致 payload 混乱。
+    if (conn.mobile && conn.mobile !== ws && conn.mobile.readyState === 1) {
+      log('warn', `Duplicate mobile connection detected for device=${deviceId.slice(0, 8)} (terminating old); possible multi-instance / multiple tabs`)
+      conn.mobile.terminate()
+    }
     conn.mobile = ws
     conn.deviceId = deviceId
 
