@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect, useCallback } from 'react'
 import { get, streamSSE } from '../api/transport'
+import { usePolling } from '../hooks/usePolling'
 import type { SSEEvent, Novel, WritingSession, WritingMessage } from '../types'
 
 interface ChatMessage {
@@ -85,13 +86,13 @@ export function WritingView() {
   // 双端实时同步：轮询刷新会话列表（HTTP 无推送，4s 一次）
   // 仅在未流式时刷新，避免打断正在进行的创作；刷新会话列表与当前会话消息，
   // 但不强行跳转会话，降低对正在阅读/撰写的干扰。
-  const pollRefresh = useCallback(async (novelId: string) => {
-    if (streaming) return
-    try {
-      const list = await get<WritingSession[]>(`/api/sessions/${novelId}`)
+  usePolling<WritingSession[]>({
+    fetcher: () => get<WritingSession[]>(`/api/sessions/${selectedNovelId}`),
+    onSuccess: (list) => {
       setSessions(list)
-      if (currentSessionId) {
-        const cur = list.find((s) => s.id === currentSessionId)
+      const cid = currentSessionId
+      if (cid) {
+        const cur = list.find((s) => s.id === cid)
         if (cur) {
           setMessages((cur.messages || []).map(toChatMessage))
         } else {
@@ -99,14 +100,11 @@ export function WritingView() {
           setMessages([])
         }
       }
-    } catch {}
-  }, [streaming, currentSessionId])
-
-  useEffect(() => {
-    if (!selectedNovelId) return
-    const id = setInterval(() => pollRefresh(selectedNovelId), 4000)
-    return () => clearInterval(id)
-  }, [selectedNovelId, pollRefresh])
+    },
+    intervalMs: 4000,
+    skipWhen: () => streaming || !selectedNovelId,
+    deps: [selectedNovelId, currentSessionId],
+  })
 
   // 选择会话（点击侧栏）
   const selectSession = useCallback((id: string) => {

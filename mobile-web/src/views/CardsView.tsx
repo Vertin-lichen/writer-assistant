@@ -1,5 +1,6 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect } from 'react'
 import { get } from '../api/transport'
+import { usePolling } from '../hooks/usePolling'
 import type { Workspace, StoryCard } from '../types'
 
 const CARD_TYPES: { value: string; label: string }[] = [
@@ -29,26 +30,33 @@ export function CardsView() {
       .catch(err => setError(err.message))
   }, [])
 
-  // 选择工作区时加载卡片
-  const loadCards = useCallback(async (wsId: string, type?: string) => {
-    setLoading(true)
-    setError('')
-    try {
-      const path = type ? `/api/cards/${wsId}?type=${type}` : `/api/cards/${wsId}`
-      const list = await get<StoryCard[]>(path)
-      setCards(list)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '加载失败')
-      setCards([])
-    } finally {
-      setLoading(false)
-    }
-  }, [])
-
-  // 工作区或筛选变化时重新加载
+  // 工作区或筛选变化时进入加载态，卡片列表由 usePolling 拉取并自动刷新
   useEffect(() => {
-    if (selectedWsId) loadCards(selectedWsId, filterType)
-  }, [selectedWsId, filterType, loadCards])
+    if (selectedWsId) setLoading(true)
+  }, [selectedWsId, filterType])
+
+  usePolling<StoryCard[]>({
+    fetcher: () =>
+      get<StoryCard[]>(
+        selectedWsId
+          ? filterType
+            ? `/api/cards/${selectedWsId}?type=${filterType}`
+            : `/api/cards/${selectedWsId}`
+          : Promise.reject(new Error('未选择工作区'))
+      ),
+    onSuccess: (list) => {
+      setCards(list)
+      setError('')
+      setLoading(false)
+    },
+    onError: (e) => {
+      setError(e.message)
+      setLoading(false)
+    },
+    intervalMs: 8000,
+    skipWhen: () => !!selectedCard || !selectedWsId,
+    deps: [selectedWsId, filterType],
+  })
 
   // 卡片详情页
   if (selectedCard) {

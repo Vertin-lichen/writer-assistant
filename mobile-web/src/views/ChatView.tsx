@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect, useCallback } from 'react'
 import { get, streamSSE } from '../api/transport'
+import { usePolling } from '../hooks/usePolling'
 import type { SSEEvent, Conversation, Message } from '../types'
 
 interface ChatMessage {
@@ -26,17 +27,14 @@ export function ChatView() {
   const abortRef = useRef<AbortController | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
 
-  // 加载对话列表
-  const loadConversations = useCallback(async () => {
-    try {
-      const list = await get<Conversation[]>('/api/conversations')
-      setConversations(list)
-    } catch (err) {
-      // 静默失败，不阻塞对话功能
-    }
-  }, [])
-
-  useEffect(() => { loadConversations() }, [loadConversations])
+  // 对话列表自动刷新（静默失败，不阻塞对话功能）
+  const { refresh } = usePolling<Conversation[]>({
+    fetcher: () => get<Conversation[]>('/api/conversations'),
+    onSuccess: (list) => setConversations(list),
+    onError: () => {},
+    intervalMs: 8000,
+    deps: [],
+  })
 
   // 选择对话 → 加载历史消息
   const selectConversation = useCallback(async (convId: string) => {
@@ -122,7 +120,7 @@ export function ChatView() {
         setStreamingReasoning('')
         setShowReasoning(false)
         // 刷新对话列表（如果是新对话，现在应该出现在列表里）
-        loadConversations()
+        refresh()
       },
     }, controller.signal)
 

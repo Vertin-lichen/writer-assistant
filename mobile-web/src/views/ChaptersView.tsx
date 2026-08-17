@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import { get } from '../api/transport'
+import { usePolling } from '../hooks/usePolling'
 import type { Novel, Chapter } from '../types'
 
 export function ChaptersView() {
@@ -17,22 +18,33 @@ export function ChaptersView() {
       .catch(err => setError(err.message))
   }, [])
 
-  // 选择小说时加载章节列表
-  const loadChapters = useCallback(async (novelId: string) => {
+  // 切换小说
+  const selectNovel = useCallback((novelId: string) => {
     setSelectedNovelId(novelId)
     setSelectedChapter(null)
-    setLoading(true)
     setError('')
-    try {
-      const list = await get<Chapter[]>(`/api/chapters/${novelId}`)
-      setChapters(list)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '加载失败')
-      setChapters([])
-    } finally {
-      setLoading(false)
-    }
   }, [])
+
+  // 选中小说后先进入加载态，章节列表由 usePolling 拉取并自动刷新
+  useEffect(() => {
+    if (selectedNovelId) setLoading(true)
+  }, [selectedNovelId])
+
+  usePolling<Chapter[]>({
+    fetcher: () => get<Chapter[]>(`/api/chapters/${selectedNovelId}`),
+    onSuccess: (list) => {
+      setChapters(list)
+      setError('')
+      setLoading(false)
+    },
+    onError: (e) => {
+      setError(e.message)
+      setLoading(false)
+    },
+    intervalMs: 8000,
+    skipWhen: () => selectedNovelId === null,
+    deps: [selectedNovelId],
+  })
 
   // 查看章节正文
   const openChapter = useCallback(async (id: string) => {
@@ -117,7 +129,7 @@ export function ChaptersView() {
         {novels.map(novel => (
           <button
             key={novel.id}
-            onClick={() => loadChapters(novel.id)}
+            onClick={() => selectNovel(novel.id)}
             className="w-full bg-white px-4 py-3 border-b border-gray-100 flex items-center justify-between active:bg-gray-50"
           >
             <div className="text-left">

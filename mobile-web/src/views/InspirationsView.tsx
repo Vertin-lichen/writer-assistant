@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import { get, post } from '../api/transport'
+import { usePolling } from '../hooks/usePolling'
 import type { Novel, Inspiration } from '../types'
 
 /**
@@ -16,7 +17,7 @@ import type { Novel, Inspiration } from '../types'
 export function InspirationsView() {
   const [novels, setNovels] = useState<Novel[]>([])
   const [selectedNovelId, setSelectedNovelId] = useState<string | null>(null)
-  const [selectedNovel, setSelectedNovel] = useState<Novel | null>(null)
+  const selectedNovel = novels.find(n => n.id === selectedNovelId) || null
   const [inspirations, setInspirations] = useState<Inspiration[]>([])
   const [selected, setSelected] = useState<Inspiration | null>(null)
   const [loading, setLoading] = useState(false)
@@ -35,25 +36,34 @@ export function InspirationsView() {
       .catch(err => setError(err.message))
   }, [])
 
-  // 选择小说 → 加载灵感列表
-  const loadInspirations = useCallback(async (novelId: string) => {
+  // 切换小说
+  const selectNovel = useCallback((novelId: string) => {
     setSelectedNovelId(novelId)
-    const novel = novels.find(n => n.id === novelId) || null
-    setSelectedNovel(novel)
     setSelected(null)
     setShowEditor(false)
-    setLoading(true)
     setError('')
-    try {
-      const list = await get<Inspiration[]>(`/api/inspirations/${novelId}`)
+  }, [])
+
+  // 选中小说后先进入加载态，灵感列表由 usePolling 拉取并自动刷新
+  useEffect(() => {
+    if (selectedNovelId) setLoading(true)
+  }, [selectedNovelId])
+
+  const { refresh } = usePolling<Inspiration[]>({
+    fetcher: () => get<Inspiration[]>(`/api/inspirations/${selectedNovelId}`),
+    onSuccess: (list) => {
       setInspirations(list)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '加载失败')
-      setInspirations([])
-    } finally {
+      setError('')
       setLoading(false)
-    }
-  }, [novels])
+    },
+    onError: (e) => {
+      setError(e.message)
+      setLoading(false)
+    },
+    intervalMs: 8000,
+    skipWhen: () => selectedNovelId === null || showEditor || selected !== null,
+    deps: [selectedNovelId],
+  })
 
   // 查看详情（含正文）
   const openInspiration = useCallback(async (id: string) => {
@@ -114,8 +124,9 @@ export function InspirationsView() {
         await post<Inspiration>('/api/inspiration', payload)
       }
       setShowEditor(false)
-      await loadInspirations(selectedNovelId)
       setSelected(null)
+      // 关闭弹窗后再刷新一次（此时 skipWhen 已失效），更快看到新条目
+      setTimeout(refresh, 0)
     } catch (err) {
       setError(err instanceof Error ? err.message : '保存失败')
     } finally {
@@ -244,7 +255,7 @@ export function InspirationsView() {
         {novels.map(novel => (
           <button
             key={novel.id}
-            onClick={() => loadInspirations(novel.id)}
+            onClick={() => selectNovel(novel.id)}
             className="w-full bg-white px-4 py-3 border-b border-gray-100 flex items-center justify-between active:bg-gray-50"
           >
             <div className="text-left">
