@@ -36,14 +36,13 @@ export function CardsView() {
   }, [selectedWsId, filterType])
 
   usePolling<StoryCard[]>({
-    fetcher: () =>
-      get<StoryCard[]>(
-        selectedWsId
-          ? filterType
-            ? `/api/cards/${selectedWsId}?type=${filterType}`
-            : `/api/cards/${selectedWsId}`
-          : Promise.reject(new Error('未选择工作区'))
-      ),
+    fetcher: () => {
+      if (!selectedWsId) return Promise.reject(new Error('未选择工作区'))
+      const path = filterType
+        ? `/api/cards/${selectedWsId}?type=${filterType}`
+        : `/api/cards/${selectedWsId}`
+      return get<StoryCard[]>(path)
+    },
     onSuccess: (list) => {
       setCards(list)
       setError('')
