@@ -8,7 +8,7 @@
 ## 前置条件
 
 - 一台公网服务器（1 核 1G 即可，relay 纯转发常驻内存 < 100MB）
-- 域名 `relay.luolichen.top` 已解析到服务器 IP
+- 域名 `relay.example.com` 已解析到服务器 IP
 - Node.js 18+ 已安装
 - Nginx（或宝塔面板）已安装
 
@@ -70,15 +70,15 @@ pm2 startup    # 开机自启
 ### 7. 配置 Nginx
 
 ```bash
-cp nginx.conf.example /etc/nginx/sites-available/relay.luolichen.top
-ln -s /etc/nginx/sites-available/relay.luolichen.top /etc/nginx/sites-enabled/
+cp nginx.conf.example /etc/nginx/sites-available/relay.example.com
+ln -s /etc/nginx/sites-available/relay.example.com /etc/nginx/sites-enabled/
 nginx -t && systemctl reload nginx
 ```
 
 ### 8. 申请 TLS 证书
 
 ```bash
-certbot --nginx -d relay.luolichen.top
+certbot --nginx -d relay.example.com
 ```
 
 certbot 会自动修改 Nginx 配置添加证书路径，并配置自动续期。
@@ -87,7 +87,7 @@ certbot 会自动修改 Nginx 配置添加证书路径，并配置自动续期�
 
 ```bash
 # 健康检查
-curl https://relay.luolichen.top/api/health
+curl https://relay.example.com/api/health
 # 应返回 {"ok":true,"service":"writer-assistant-relay",...}
 
 # PM2 状态
@@ -101,9 +101,9 @@ pm2 logs writer-relay
 ## 电脑端配置
 
 在作家助手「设置 → 远程访问」中：
-1. 配置服务器地址为 `wss://relay.luolichen.top`
+1. 配置服务器地址为 `wss://relay.example.com`
 2. 生成配对码
-3. 手机浏览器访问 `https://relay.luolichen.top/test`
+3. 手机浏览器访问 `https://relay.example.com/test`
 4. 输入配对码完成配对
 
 ## 常见问题
@@ -157,7 +157,7 @@ pm2 restart writer-relay
 
 ## 宝塔面板实际配置（替代手写 Nginx）
 
-若服务器用宝塔面板，按 `nginx.conf.example` 的语义在「网站 → relay.luolichen.top →
+若服务器用宝塔面板，按 `nginx.conf.example` 的语义在「网站 → relay.example.com →
 设置 → 配置文件」中核对，关键三点：
 
 1. **反向代理**：目标 URL `http://127.0.0.1:17530`，发送域名 `$host`。
@@ -177,7 +177,7 @@ relay 纯转发常驻内存 < 100MB，磁盘/内存紧张时清理即可：
 
 ```bash
 # 清理历史压缩包
-rm -f /www/wwwroot/relay-webroot/*.tar.gz /opt/*.tar.gz
+rm -f /opt/*.tar.gz
 # 查看磁盘
 df -h
 # 查看内存

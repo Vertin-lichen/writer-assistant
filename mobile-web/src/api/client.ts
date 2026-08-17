@@ -67,7 +67,7 @@ export function clearAuth() {
 
 /**
  * 规范化服务器地址：统一为 origin（协议 + 主机 + 端口），丢弃路径。
- * 用户常把 PWA 页面地址（如 https://relay.luolichen.top/test/）误填为服务器地址，
+ * 用户常把 PWA 页面地址（如 https://relay.example.com/test/）误填为服务器地址，
  * 导致 /api/pair 变成 /test//api/pair 被 nginx 静态目录返回 404。这里剥掉 /test 等路径。
  */
 export function normalizeServerUrl(raw: string): string {

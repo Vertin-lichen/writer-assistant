@@ -47,7 +47,7 @@ export function PairView({ onPaired }: Props) {
             type="text"
             value={serverUrl}
             onChange={(e) => setServerUrl(e.target.value)}
-            placeholder="如 https://relay.luolichen.top"
+            placeholder="如 https://relay.example.com"
             className="w-full px-3 py-2.5 border border-gray-300 rounded-lg text-base focus:outline-none focus:border-primary"
             autoCapitalize="off"
             autoCorrect="off"

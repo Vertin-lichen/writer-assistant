@@ -5,7 +5,7 @@
  * 接收手机端通过服务器中转的请求，在本地处理后推回结果。
  *
  * 工作原理：
- * 1. 电脑启动后主动连 wss://relay.luolichen.top/connect?token=xxx&role=pc
+ * 1. 电脑启动后主动连 wss://relay.example.com/connect?token=xxx&role=pc
  * 2. 手机端也连服务器（role=mobile）
  * 3. 手机发 http_request → 服务器中转 → 电脑端本地 fetch → SSE/JSON 通过 WS 推回
  *

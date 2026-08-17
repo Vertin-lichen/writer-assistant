@@ -5,7 +5,7 @@
  * 链路选择规则（按"配对时填写的服务器地址"判断）：
  *   - 私有地址（192.168.x / 10.x / 172.16-31.x / localhost）→ 局域网直连（HTTP），
  *     先以 200ms 超时探测 /api/health，通则用 HttpTransport。
- *   - 公网/中继地址（如 https://relay.luolichen.top）→ 经中继 WS 透传（WSTransport）。
+ *   - 公网/中继地址（如 https://relay.example.com）→ 经中继 WS 透传（WSTransport）。
  *
  * 说明：当前手机端仅保存"一个配对服务器地址"。在家用局域网地址配对即走 M1；
  * 离家用中继地址配对即走 M2。若需"同一配对内自动在局域网/中继间_failover"，
