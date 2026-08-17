@@ -21,11 +21,22 @@ export function ChatView() {
 
   // 对话列表
   const [conversations, setConversations] = useState<Conversation[]>([])
-  const [currentConvId, setCurrentConvId] = useState<string | null>(null)
+  const [currentConvId, setCurrentConvId] = useState<string | null>(() => {
+    try { return localStorage.getItem('wa_chat_conv') } catch { return null }
+  })
   const [showConvList, setShowConvList] = useState(false)
 
   const abortRef = useRef<AbortController | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
+
+  // C2：当前会话持久化，刷新后保持所处对话上下文（仅存会话 id，消息按需重新拉取）
+  const applyConv = useCallback((convId: string | null) => {
+    setCurrentConvId(convId)
+    try {
+      if (convId) localStorage.setItem('wa_chat_conv', convId)
+      else localStorage.removeItem('wa_chat_conv')
+    } catch {}
+  }, [])
 
   // 对话列表自动刷新（静默失败，不阻塞对话功能）
   const { refresh } = usePolling<Conversation[]>({
@@ -36,10 +47,8 @@ export function ChatView() {
     deps: [],
   })
 
-  // 选择对话 → 加载历史消息
-  const selectConversation = useCallback(async (convId: string) => {
-    setShowConvList(false)
-    setCurrentConvId(convId)
+  // 加载某个会话的历史消息（供选择 / 挂载恢复复用）
+  const loadMessages = useCallback(async (convId: string) => {
     setError('')
     try {
       const msgs = await get<Message[]>(`/api/messages/${convId}`)
@@ -48,17 +57,34 @@ export function ChatView() {
         content: m.content,
         reasoning: m.reasoningContent,
       })))
-    } catch (err) {
+    } catch {
       setMessages([])
     }
   }, [])
 
+  // 选择对话 → 持久化并加载历史消息
+  const selectConversation = useCallback(async (convId: string) => {
+    setShowConvList(false)
+    applyConv(convId)
+    await loadMessages(convId)
+  }, [applyConv, loadMessages])
+
   // 新对话
   const newConversation = useCallback(() => {
     setShowConvList(false)
-    setCurrentConvId(null)
+    applyConv(null)
     setMessages([])
-  }, [])
+  }, [applyConv])
+
+  // 挂载时若上次会话已持久化，则自动重新拉取消息恢复上下文
+  const restoredConvRef = useRef<string | null>(
+    (() => { try { return localStorage.getItem('wa_chat_conv') } catch { return null } })()
+  )
+  useEffect(() => {
+    if (restoredConvRef.current) {
+      loadMessages(restoredConvRef.current)
+    }
+  }, [loadMessages])
 
   // 自动滚动
   useEffect(() => {
@@ -103,7 +129,7 @@ export function ChatView() {
         }
         // 捕获 conversationId（新对话时 server 在 status/chat_done 事件里返回）
         if (event.data.conversationId) {
-          setCurrentConvId(event.data.conversationId as string)
+          applyConv(event.data.conversationId as string)
         }
       },
       onError: (err: Error) => setError(err.message),

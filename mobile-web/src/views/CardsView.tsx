@@ -13,7 +13,9 @@ const CARD_TYPES: { value: string; label: string }[] = [
 
 export function CardsView() {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([])
-  const [selectedWsId, setSelectedWsId] = useState<string | null>(null)
+  const [selectedWsId, setSelectedWsId] = useState<string | null>(() => {
+    try { return localStorage.getItem('wa_cards_ws') } catch { return null }
+  })
   const [cards, setCards] = useState<StoryCard[]>([])
   const [filterType, setFilterType] = useState<string>('')
   const [selectedCard, setSelectedCard] = useState<StoryCard | null>(null)
@@ -21,11 +23,14 @@ export function CardsView() {
   const [error, setError] = useState('')
 
   // 加载工作区列表
+  // 加载工作区列表；若已持久化选中工作区且仍有效则保留，否则回退到第一个
   useEffect(() => {
+    const savedWs = (() => { try { return localStorage.getItem('wa_cards_ws') } catch { return null } })()
     get<Workspace[]>('/api/workspaces')
       .then(list => {
         setWorkspaces(list)
-        if (list.length > 0) setSelectedWsId(list[0].id)
+        const keep = savedWs && list.some(w => w.id === savedWs)
+        setSelectedWsId(keep ? savedWs : (list[0]?.id ?? null))
       })
       .catch(err => setError(err.message))
   }, [])
@@ -107,7 +112,11 @@ export function CardsView() {
       <div className="bg-white border-b border-gray-200 px-3 py-2 flex-shrink-0">
         <select
           value={selectedWsId || ''}
-          onChange={e => setSelectedWsId(e.target.value)}
+          onChange={e => {
+            const id = e.target.value
+            setSelectedWsId(id)
+            try { localStorage.setItem('wa_cards_ws', id) } catch {}
+          }}
           className="w-full px-2 py-1.5 text-sm border border-gray-300 rounded-lg bg-white"
         >
           {workspaces.map(ws => (

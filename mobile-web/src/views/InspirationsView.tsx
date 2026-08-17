@@ -16,7 +16,9 @@ import type { Novel, Inspiration } from '../types'
  */
 export function InspirationsView() {
   const [novels, setNovels] = useState<Novel[]>([])
-  const [selectedNovelId, setSelectedNovelId] = useState<string | null>(null)
+  const [selectedNovelId, setSelectedNovelId] = useState<string | null>(() => {
+    try { return localStorage.getItem('wa_inspirations_novel') } catch { return null }
+  })
   const selectedNovel = novels.find(n => n.id === selectedNovelId) || null
   const [inspirations, setInspirations] = useState<Inspiration[]>([])
   const [selected, setSelected] = useState<Inspiration | null>(null)
@@ -29,6 +31,15 @@ export function InspirationsView() {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
 
+  // C2：选中小说持久化，刷新后保持灵感上下文
+  const persistNovel = useCallback((id: string | null) => {
+    setSelectedNovelId(id)
+    try {
+      if (id) localStorage.setItem('wa_inspirations_novel', id)
+      else localStorage.removeItem('wa_inspirations_novel')
+    } catch {}
+  }, [])
+
   // 加载小说列表
   useEffect(() => {
     get<Novel[]>('/api/novels')
@@ -38,11 +49,11 @@ export function InspirationsView() {
 
   // 切换小说
   const selectNovel = useCallback((novelId: string) => {
-    setSelectedNovelId(novelId)
+    persistNovel(novelId)
     setSelected(null)
     setShowEditor(false)
     setError('')
-  }, [])
+  }, [persistNovel])
 
   // 选中小说后先进入加载态，灵感列表由 usePolling 拉取并自动刷新
   useEffect(() => {
@@ -207,7 +218,7 @@ export function InspirationsView() {
     return (
       <div className="flex flex-col h-full bg-gray-50">
         <div className="bg-white border-b border-gray-200 px-3 py-2.5 flex items-center gap-2 flex-shrink-0">
-          <button onClick={() => { setSelectedNovelId(null); setInspirations([]) }} className="text-primary text-sm">
+          <button onClick={() => { persistNovel(null); setInspirations([]) }} className="text-primary text-sm">
             ← 返回
           </button>
           <span className="text-sm font-medium text-gray-700">灵感列表</span>

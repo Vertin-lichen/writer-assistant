@@ -10,11 +10,28 @@ import { ensureConnected, getMode, resetTransport, get, onRelayStatus, maybeRoam
 
 type Tab = 'writing' | 'chapters' | 'cards' | 'inspirations' | 'chat'
 
+const TAB_KEY = 'wa_tab'
+const VALID_TABS: Tab[] = ['writing', 'chapters', 'cards', 'inspirations', 'chat']
+function readTab(): Tab {
+  try {
+    const t = localStorage.getItem(TAB_KEY) as Tab | null
+    return t && VALID_TABS.includes(t) ? t : 'writing'
+  } catch {
+    return 'writing'
+  }
+}
+
 export default function App() {
   const [paired, setPaired] = useState(() => !!getToken())
-  const [tab, setTab] = useState<Tab>('writing')
+  const [tab, setTab] = useState<Tab>(readTab)
   const [online, setOnline] = useState(false)
   const [mode, setMode] = useState<'lan' | 'relay' | null>(null)
+
+  // C1：Tab 选择持久化到 localStorage，刷新后恢复上次所在 Tab
+  const changeTab = (t: Tab) => {
+    setTab(t)
+    try { localStorage.setItem(TAB_KEY, t) } catch {}
+  }
 
   // 检查连接状态（P0-1：真实数据通路探测，而非仅 relay 健康检查）
   // 经传输层走完 手机→(直连/relay)→电脑17530 并校验鉴权；成功才视为"在线"。
@@ -91,11 +108,11 @@ export default function App() {
 
       {/* 底部 Tab 导航 */}
       <nav className="bg-white border-t border-gray-200 flex flex-shrink-0">
-        <TabButton active={tab === 'writing'} onClick={() => setTab('writing')} label="创作" icon="✍️" />
-        <TabButton active={tab === 'chapters'} onClick={() => setTab('chapters')} label="章节" icon="📖" />
-        <TabButton active={tab === 'cards'} onClick={() => setTab('cards')} label="卡片" icon="🗂" />
-        <TabButton active={tab === 'inspirations'} onClick={() => setTab('inspirations')} label="灵感" icon="💡" />
-        <TabButton active={tab === 'chat'} onClick={() => setTab('chat')} label="对话" icon="💬" />
+        <TabButton active={tab === 'writing'} onClick={() => changeTab('writing')} label="创作" icon="✍️" />
+        <TabButton active={tab === 'chapters'} onClick={() => changeTab('chapters')} label="章节" icon="📖" />
+        <TabButton active={tab === 'cards'} onClick={() => changeTab('cards')} label="卡片" icon="🗂" />
+        <TabButton active={tab === 'inspirations'} onClick={() => changeTab('inspirations')} label="灵感" icon="💡" />
+        <TabButton active={tab === 'chat'} onClick={() => changeTab('chat')} label="对话" icon="💬" />
       </nav>
     </div>
   )

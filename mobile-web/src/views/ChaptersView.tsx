@@ -5,11 +5,22 @@ import type { Novel, Chapter } from '../types'
 
 export function ChaptersView() {
   const [novels, setNovels] = useState<Novel[]>([])
-  const [selectedNovelId, setSelectedNovelId] = useState<string | null>(null)
+  const [selectedNovelId, setSelectedNovelId] = useState<string | null>(() => {
+    try { return localStorage.getItem('wa_chapters_novel') } catch { return null }
+  })
   const [chapters, setChapters] = useState<Chapter[]>([])
   const [selectedChapter, setSelectedChapter] = useState<Chapter | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+
+  // C2：选中小说持久化，刷新后保持章节上下文
+  const persistNovel = useCallback((id: string | null) => {
+    setSelectedNovelId(id)
+    try {
+      if (id) localStorage.setItem('wa_chapters_novel', id)
+      else localStorage.removeItem('wa_chapters_novel')
+    } catch {}
+  }, [])
 
   // 加载小说列表
   useEffect(() => {
@@ -20,10 +31,10 @@ export function ChaptersView() {
 
   // 切换小说
   const selectNovel = useCallback((novelId: string) => {
-    setSelectedNovelId(novelId)
+    persistNovel(novelId)
     setSelectedChapter(null)
     setError('')
-  }, [])
+  }, [persistNovel])
 
   // 选中小说后先进入加载态，章节列表由 usePolling 拉取并自动刷新
   useEffect(() => {
@@ -86,7 +97,7 @@ export function ChaptersView() {
     return (
       <div className="flex flex-col h-full bg-gray-50">
         <div className="bg-white border-b border-gray-200 px-3 py-2.5 flex items-center gap-2 flex-shrink-0">
-          <button onClick={() => { setSelectedNovelId(null); setChapters([]) }} className="text-primary text-sm">
+          <button onClick={() => { persistNovel(null); setChapters([]) }} className="text-primary text-sm">
             ← 返回
           </button>
           <span className="text-sm font-medium text-gray-700">章节列表</span>
