@@ -71,7 +71,7 @@ export async function runWritingLoop(
     // 流式 metrics 采集
     const reqStart = Date.now()
     let firstTokenMs: number | null = null
-    let lastUsage: { promptTokens?: number; completionTokens?: number; totalTokens?: number } | undefined
+    let lastUsage: { promptTokens?: number; completionTokens?: number; totalTokens?: number; reasoningTokens?: number } | undefined
     let accumCompletionTokens = 0
     let lastSampleTime = reqStart
     let lastSampleContentLen = 0

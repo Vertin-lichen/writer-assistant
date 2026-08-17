@@ -2,27 +2,6 @@ import { useState, useEffect, useCallback } from 'react'
 import { Wifi, Smartphone, QrCode, RefreshCw, Link2, Unlink } from 'lucide-react'
 import { Button } from '../common/Button'
 
-declare global {
-  interface Window {
-    api: {
-      remote: {
-        generatePairCode: () => Promise<{ code: string; expiresAt: number; deviceId: string }>
-        getStatus: () => Promise<{
-          deviceId: string
-          relayServer: string
-          remoteEnabled: boolean
-          remoteMode: string
-          hasToken: boolean
-          localHealthy: boolean | null
-          localDetail: { deviceId?: string; hasToken?: boolean } | null
-          relayPcConnected: number | null
-        }>
-        revoke: () => Promise<boolean>
-      }
-    }
-  }
-}
-
 export function RemoteAccessSection() {
   const [status, setStatus] = useState<{
     deviceId: string

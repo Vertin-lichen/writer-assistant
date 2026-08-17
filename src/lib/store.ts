@@ -182,6 +182,20 @@ declare global {
         fetch: (payload: { url: string; maxChars?: number }) => Promise<FetchResult>
         test: (apiKey: string) => Promise<{ ok: boolean; count?: number; error?: string }>
       }
+      remote: {
+        generatePairCode: () => Promise<{ code: string; expiresAt: number; deviceId: string }>
+        getStatus: () => Promise<{
+          deviceId: string
+          relayServer: string
+          remoteEnabled: boolean
+          remoteMode: string
+          hasToken: boolean
+          localHealthy: boolean | null
+          localDetail: { deviceId?: string; hasToken?: boolean } | null
+          relayPcConnected: number | null
+        }>
+        revoke: () => Promise<boolean>
+      }
     }
   }
 }

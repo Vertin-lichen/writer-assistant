@@ -152,6 +152,14 @@ export interface AppSettings {
   // ===== 灵感笔记自由访问 =====
   /** 灵感自由访问开关（默认 false）。开启后创作AI自动读取全部灵感注入上下文，且创作模式允许改写灵感 */
   inspirationFreeAccess?: boolean
+
+  // ===== 远程访问（P0-5：手机 / 异地协同） =====
+  /** 中转服务器地址（wss://...），留空则仅局域网 */
+  relayServer?: string
+  /** 远程访问总开关 */
+  remoteEnabled?: boolean
+  /** 远程模式：auto（自动选最优）/ local（仅局域网）/ remote（强制中转） */
+  remoteMode?: 'auto' | 'local' | 'remote'
 }
 
 // ===== 联网检索结果类型 =====

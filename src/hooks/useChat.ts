@@ -142,7 +142,7 @@ export function useChat(settings: AppSettings | null, currentWorkspaceId?: strin
     let fullContent = ''
     let fullReasoning = ''
     const startTime = Date.now()
-    let lastUsage: { promptTokens?: number; completionTokens?: number; totalTokens?: number } | undefined
+    let lastUsage: { promptTokens?: number; completionTokens?: number; totalTokens?: number; reasoningTokens?: number } | undefined
     let firstTokenMs: number | null = null
 
     // 用于实时计算速度：累计 completion tokens

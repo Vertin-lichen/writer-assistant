@@ -54,6 +54,7 @@
     "files": [
       "dist/**/*",
       "electron/**/*",
+      "mobile-web/dist/**/*",
       "public/icon.ico",
       "CHANGELOG.md",
       "license.txt",
