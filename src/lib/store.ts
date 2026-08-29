@@ -183,7 +183,7 @@ declare global {
         test: (apiKey: string) => Promise<{ ok: boolean; count?: number; error?: string }>
       }
       remote: {
-        generatePairCode: () => Promise<{ code: string; expiresAt: number; deviceId: string }>
+        generatePairCode: () => Promise<{ code: string; expiresAt: number; deviceId: string; lanIp?: string; relayUrl?: string }>
         getStatus: () => Promise<{
           deviceId: string
           relayServer: string

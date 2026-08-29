@@ -338,6 +338,15 @@ function bindSocket(ws, conn, role, deviceId) {
         return
       }
 
+      // token 轮换在线更新：电脑配对成功后下发新 token，原地更新权威登记。
+      // 免断线重连，消除"配对成功 → 手机立即连接 → 仍被旧 token 4002 拒绝"的窗口。
+      // 仅信任 PC 角色连接（其接入时已出示旧 token 完成一次鉴权）。
+      if (msg.type === 'token_update' && role === 'pc' && typeof msg.token === 'string' && msg.token.length >= 32) {
+        pcTokens.set(deviceId, msg.token)
+        log('info', `Token rotated in-place for PC device=${deviceId.slice(0, 8)}`)
+        return
+      }
+
       // 电脑对"转发配对"请求的回程：写回 HTTPS res
       if (
         (msg.type === 'http_response' || msg.type === 'sse_chunk' ||

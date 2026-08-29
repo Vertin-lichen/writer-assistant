@@ -9,6 +9,7 @@ const TOKEN_KEY = 'wa_token'
 const SERVER_KEY = 'wa_server'
 const DEVICE_ID_KEY = 'wa_device_id'
 const LAN_IP_KEY = 'wa_lan_ip'
+const RELAY_URL_KEY = 'wa_relay_url'
 
 export function getToken(): string | null {
   try {
@@ -43,15 +44,34 @@ export function getLanIp(): string | null {
   }
 }
 
-export function setAuth(token: string, serverUrl: string, deviceId?: string, lanIp?: string) {
+/** 中转服务器 HTTPS 地址（配对时由 /api/pair 下发）。在家扫局域网码配对也能记住中转地址，离家自动切中转。 */
+export function getRelayUrl(): string | null {
+  try {
+    return localStorage.getItem(RELAY_URL_KEY)
+  } catch {
+    return null
+  }
+}
+
+export function setAuth(
+  token: string,
+  serverUrl: string,
+  deviceId?: string,
+  lanIp?: string,
+  relayUrl?: string,
+) {
   try {
     localStorage.setItem(TOKEN_KEY, token)
     localStorage.setItem(SERVER_KEY, serverUrl)
     if (deviceId) localStorage.setItem(DEVICE_ID_KEY, deviceId)
-    // lanIp 缺失时保留旧值（向后兼容）；显式传入 null/'' 才清除
+    // lanIp / relayUrl 缺失时保留旧值（向后兼容）；显式传入 null/'' 才清除
     if (lanIp !== undefined) {
       if (lanIp) localStorage.setItem(LAN_IP_KEY, lanIp)
       else localStorage.removeItem(LAN_IP_KEY)
+    }
+    if (relayUrl !== undefined) {
+      if (relayUrl) localStorage.setItem(RELAY_URL_KEY, relayUrl)
+      else localStorage.removeItem(RELAY_URL_KEY)
     }
   } catch {}
 }
@@ -62,6 +82,7 @@ export function clearAuth() {
     localStorage.removeItem(SERVER_KEY)
     localStorage.removeItem(DEVICE_ID_KEY)
     localStorage.removeItem(LAN_IP_KEY)
+    localStorage.removeItem(RELAY_URL_KEY)
   } catch {}
 }
 

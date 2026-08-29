@@ -30,24 +30,27 @@ function startRelayClient() {
   if (!WebSocket) return
   if (started) return
   started = true
-
-  const tokenInfo = getToken()
-  if (!tokenInfo) {
-    console.log('[relay] 未配对，跳过服务器中转连接')
-    return
-  }
-
-  const settings = store.get('settings', {})
-  const relayServer = settings.relayServer || ''
-  if (!relayServer) {
-    console.log('[relay] 未配置服务器地址，跳过中转连接')
-    return
-  }
-
-  connect(tokenInfo.token, tokenInfo.deviceId, relayServer)
+  connect()
 }
 
-function connect(token, deviceId, relayServer) {
+/** 读取当前配置（token / 中转地址）。每次连接都现读，配对轮换 token、改地址后无需重启应用 */
+function readConnectConfig() {
+  const tokenInfo = getToken()
+  if (!tokenInfo) return null
+  const settings = store.get('settings', {}) || {}
+  const relayServer = (settings.relayServer || '').trim()
+  if (!relayServer) return null
+  return { token: tokenInfo.token, deviceId: tokenInfo.deviceId, relayServer }
+}
+
+function connect() {
+  if (!started) return
+  const cfg = readConnectConfig()
+  if (!cfg) {
+    console.log('[relay] 未配对或未配置服务器地址，暂不连接（配对/配置后自动连接）')
+    return
+  }
+  const { token, deviceId, relayServer } = cfg
   const wsUrl = relayServer.replace(/^http/, 'ws').replace(/\/+$/, '') + '/connect'
   const url = `${wsUrl}?token=${token}&role=pc&deviceId=${encodeURIComponent(deviceId)}`
 
@@ -57,12 +60,20 @@ function connect(token, deviceId, relayServer) {
     ws = new WebSocket(url)
   } catch (err) {
     console.error('[relay] connect failed:', err.message)
-    scheduleReconnect(token, deviceId, relayServer)
+    scheduleReconnect()
     return
   }
+  // 捕获本次连接实例：close 时若已被更新的连接替换（或主动 stop），不再触发重连
+  const sock = ws
 
   ws.on('open', () => {
     console.log(`[relay] connected to ${relayServer} (deviceId=${deviceId.slice(0, 8)}...)`)
+    // 建连期间 token 被轮换（如恰好此时完成配对）：开后立即同步最新 token
+    const current = getToken()
+    if (current && current.token !== token) {
+      ws.send(JSON.stringify({ type: 'token_update', token: current.token }))
+      console.log('[relay] token 已在建连期间轮换，已通知服务器更新')
+    }
   })
 
   ws.on('message', async (raw) => {
@@ -92,8 +103,9 @@ function connect(token, deviceId, relayServer) {
   })
 
   ws.on('close', (code, reason) => {
+    if (sock !== ws) return // 已被新连接替换或已主动 stop，忽略旧连接的关闭事件
     console.log(`[relay] disconnected (code=${code}), reconnecting in 5s...`)
-    scheduleReconnect(token, deviceId, relayServer)
+    scheduleReconnect()
   })
 
   ws.on('error', (err) => {
@@ -101,11 +113,40 @@ function connect(token, deviceId, relayServer) {
   })
 }
 
-function scheduleReconnect(token, deviceId, relayServer) {
+function scheduleReconnect() {
   if (reconnectTimer) clearTimeout(reconnectTimer)
-  reconnectTimer = setTimeout(() => {
-    connect(token, deviceId, relayServer)
-  }, 5000)
+  reconnectTimer = setTimeout(connect, 5000)
+}
+
+/**
+ * token 轮换通知：配对成功后由本地 server 的 /api/pair 调用。
+ * 必须在配对响应回传给手机【之前】调用 —— token_update 与 http_response 走同一条
+ * WS（TCP 有序），保证手机拿到新 token 去连服务器时，服务器侧登记的已是新 token，
+ * 消除"配对成功但连接被 4002 拒绝"的窗口。
+ */
+function notifyTokenRotated() {
+  if (!WebSocket) return
+  // 撤销配对后重新配对等场景：恢复运行生命周期
+  if (!started) started = true
+  const cfg = readConnectConfig()
+  if (!cfg) return
+
+  if (ws && ws.readyState === 1) {
+    // 已在线：原地同步新 token，免断线重连
+    ws.send(JSON.stringify({ type: 'token_update', token: cfg.token }))
+    console.log('[relay] token 已轮换，已通知服务器更新')
+  } else if (ws && ws.readyState === WebSocket.CONNECTING) {
+    // 在建连：open 后会比对并补发 token_update，无需处理
+  } else {
+    // 未连接（含启动时未配对被跳过的情况）：现在带新 token 连接
+    connect()
+  }
+}
+
+/** 重启中转连接（中转服务器地址变更后免重启应用生效） */
+function restartRelayClient() {
+  stopRelayClient()
+  startRelayClient()
 }
 
 /**
@@ -179,4 +220,4 @@ function stopRelayClient() {
   console.log('[relay] stopped')
 }
 
-module.exports = { startRelayClient, stopRelayClient }
+module.exports = { startRelayClient, stopRelayClient, restartRelayClient, notifyTokenRotated }

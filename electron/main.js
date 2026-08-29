@@ -15,8 +15,8 @@ const { registerSessionIpc, setSessionBroadcast } = require('./repo/sessions')
 const { registerTokensIpc } = require('./repo/tokens')
 const { registerSearchToolsIpc } = require('./repo/searchTools')
 const { initLogSystem, registerAgentLogsIpc } = require('./repo/agentLogs')
-const { startLocalServer } = require('./remote/server')
-const { startRelayClient, stopRelayClient } = require('./remote/relayClient')
+const { startLocalServer, getLanIpv4, toHttpsOrigin } = require('./remote/server')
+const { startRelayClient, stopRelayClient, restartRelayClient } = require('./remote/relayClient')
 const { createPairCode, getToken, revokeToken, getRemoteConfig } = require('./remote/auth')
 
 let mainWindow = null
@@ -92,7 +92,15 @@ app.whenReady().then(() => {
   startRelayClient()
 
   // 远程访问：IPC 供桌面端 UI 调用
-  ipcMain.handle('remote:generatePairCode', () => createPairCode())
+  ipcMain.handle('remote:generatePairCode', () => {
+    const result = createPairCode()
+    // 附带局域网 IP 与中转 HTTPS 地址，供桌面端二维码编码「扫码即连」URL
+    return {
+      ...result,
+      lanIp: getLanIpv4(),
+      relayUrl: toHttpsOrigin(store.get('settings', {}).relayServer || ''),
+    }
+  })
   // P0-5：在 getRemoteConfig 基础上补充"真实探活"——
   // 本地 17530 是否真能服务手机 + relay 的 pcConnected（电脑是否真经服务器连着）。
   ipcMain.handle('remote:getStatus', async () => {
@@ -138,7 +146,12 @@ app.whenReady().then(() => {
     }
     return out
   })
-  ipcMain.handle('remote:revoke', () => { revokeToken(); return true })
+  ipcMain.handle('remote:revoke', () => {
+    revokeToken()
+    // 断开中转连接（服务器侧随连接关闭清除 token 登记手机即被拒），重新配对时会自动重连
+    stopRelayClient()
+    return true
+  })
   // 章节变更 → 广播到渲染端（小说列表自动刷新）
   setChapterBroadcast(() => {
     if (mainWindow && !mainWindow.isDestroyed()) {
@@ -631,8 +644,13 @@ ipcMain.handle('settings:get', () => {
 
 ipcMain.handle('settings:update', (event, updates) => {
   const s = migrateSettings(store.get('settings'))
+  const prevRelay = (s.relayServer || '').trim()
   Object.assign(s, updates)
   store.set('settings', s)
+  // 中转地址变更：重启中转连接，免重启应用生效
+  if (updates && typeof updates.relayServer === 'string' && updates.relayServer.trim() !== prevRelay) {
+    restartRelayClient()
+  }
   // 镜像（同一对象引用，store 中的值同步被覆盖）
   return mirrorActiveProfile(s)
 })
@@ -690,6 +708,7 @@ ipcMain.handle('profiles:testConnection', async (event, profileId) => {
 
 // --- 应用信息与更新检查 ---
 const APP_REPO = 'Vertin-lichen/writer-assistant'
+const { checkForUpdates } = require('./updates')
 
 ipcMain.handle('app:getVersion', () => {
   return app.getVersion()
@@ -723,30 +742,5 @@ ipcMain.handle('app:openExternal', (event, url) => {
   return false
 })
 
-/** 拉取 GitHub Releases 列表（仅取最新一条）；网络失败/仓库不存在时静默降级 */
-ipcMain.handle('updates:check', async () => {
-  try {
-    const res = await fetch(`https://api.github.com/repos/${APP_REPO}/releases?per_page=5`, {
-      headers: {
-        'User-Agent': 'Writer-Assistant-Desktop',
-        Accept: 'application/vnd.github+json',
-      },
-      signal: AbortSignal.timeout(10000),
-    })
-    if (!res.ok) return { ok: false, error: `HTTP ${res.status}` }
-    const releases = await res.json()
-    if (!Array.isArray(releases) || releases.length === 0) {
-      return { ok: false, error: '暂无发布记录' }
-    }
-    const latest = releases[0]
-    return {
-      ok: true,
-      latest: String(latest.tag_name || '').replace(/^v/, ''),
-      body: latest.body || '',
-      url: latest.html_url || '',
-      publishedAt: latest.published_at || '',
-    }
-  } catch (err) {
-    return { ok: false, error: err.message || String(err) }
-  }
-})
+/** 拉取最新版本信息（多数据源顺序回退，见 electron/updates.js） */
+ipcMain.handle('updates:check', () => checkForUpdates())

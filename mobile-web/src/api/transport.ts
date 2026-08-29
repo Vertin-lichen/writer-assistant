@@ -7,9 +7,9 @@
  *     先以 200ms 超时探测 /api/health，通则用 HttpTransport。
  *   - 公网/中继地址（如 https://relay.example.com）→ 经中继 WS 透传（WSTransport）。
  *
- * 说明：当前手机端仅保存"一个配对服务器地址"。在家用局域网地址配对即走 M1；
- * 离家用中继地址配对即走 M2。若需"同一配对内自动在局域网/中继间_failover"，
- * 需额外保存中继地址，后续可扩展。
+ * 说明：配对时同时保存「配对地址 + lanIp + 中转地址(relayUrl)」。
+ * 在家 lanIp 可达走 M1 直连；离家 lanIp 不可达走 M2 中继（优先配对时下发的
+ * relayUrl —— 在家扫局域网码配对时 serverUrl 是内网地址，离家后必须切中转）。
  */
 
 import {
@@ -19,6 +19,7 @@ import {
   getServerUrl,
   getDeviceId,
   getLanIp,
+  getRelayUrl,
   normalizeServerUrl,
 } from './client'
 import { streamSSE as httpStream, SSEHandlers } from './sse'
@@ -268,7 +269,10 @@ export async function ensureConnected(): Promise<Transport> {
       }
 
       // 公网/中继地址（或 LAN 不可达兜底）：经 WS 透传
-      const t = await buildRelayTransport(serverUrl, token, deviceId)
+      // P3：优先配对时下发的中转地址 —— 在家扫局域网码配对时 serverUrl 是内网地址，
+      // 离家后 LAN 不可达，必须改走中转（旧配对无 relayUrl 时向后兼容用 serverUrl）
+      const relayBase = getRelayUrl() || serverUrl
+      const t = await buildRelayTransport(relayBase, token, deviceId)
       activeTransport = t
       activeMode = 'relay'
       activeLanIp = desired.lanIp || null

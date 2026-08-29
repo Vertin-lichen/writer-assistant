@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
-import { Wifi, Smartphone, QrCode, RefreshCw, Link2, Unlink } from 'lucide-react'
+import { Wifi, QrCode, RefreshCw, Link2, Unlink } from 'lucide-react'
+import { QRCodeSVG } from 'qrcode.react'
 import { Button } from '../common/Button'
 
 export function RemoteAccessSection() {
@@ -15,6 +16,8 @@ export function RemoteAccessSection() {
   } | null>(null)
   const [pairCode, setPairCode] = useState<string | null>(null)
   const [pairExpiry, setPairExpiry] = useState<number | null>(null)
+  const [pairLanIp, setPairLanIp] = useState('')
+  const [pairRelayUrl, setPairRelayUrl] = useState('')
   const [loading, setLoading] = useState(false)
   const [localIp, setLocalIp] = useState('')
   const [relayServer, setRelayServer] = useState('')
@@ -40,6 +43,8 @@ export function RemoteAccessSection() {
       const result = await window.api.remote.generatePairCode()
       setPairCode(result.code)
       setPairExpiry(result.expiresAt)
+      setPairLanIp(result.lanIp || '')
+      setPairRelayUrl(result.relayUrl || '')
     } catch (err) {
       console.error('生成配对码失败:', err)
     } finally {
@@ -60,6 +65,18 @@ export function RemoteAccessSection() {
 
   const isExpired = pairExpiry ? Date.now() > pairExpiry : false
   const remainingSeconds = pairExpiry ? Math.max(0, Math.floor((pairExpiry - Date.now()) / 1000)) : 0
+
+  // 倒计时每秒走动
+  const [, forceTick] = useState(0)
+  useEffect(() => {
+    if (!pairExpiry || isExpired) return
+    const t = setInterval(() => forceTick((x) => x + 1), 1000)
+    return () => clearInterval(t)
+  }, [pairExpiry, isExpired])
+
+  // 扫码即连 URL（配对码走 URL fragment #，不会出现在服务器日志里）
+  const lanPairUrl = pairCode && pairLanIp ? `http://${pairLanIp}:17530/test#code=${pairCode}` : ''
+  const relayPairUrl = pairCode && pairRelayUrl ? `${pairRelayUrl}/test#code=${pairCode}` : ''
 
   return (
     <div className="border border-gray-200 rounded-lg p-4 space-y-4">
@@ -150,22 +167,44 @@ export function RemoteAccessSection() {
         <div className="space-y-3">
           {pairCode && !isExpired ? (
             <div className="bg-purple-50 border border-purple-200 rounded-lg p-4 text-center">
-              <div className="text-xs text-gray-500 mb-2">配对码（{Math.floor(remainingSeconds / 60)}:{String(remainingSeconds % 60).padStart(2, '0')} 后过期）</div>
-              <div className="text-3xl font-mono font-bold tracking-[0.3em] text-purple-700 mb-3">{pairCode}</div>
-              <div className="text-xs text-gray-500">
-                <Smartphone className="w-3 h-3 inline mr-1" />
-                手机浏览器访问 <code className="bg-white px-1.5 py-0.5 rounded text-purple-600">http://电脑IP:17530/test</code>
-                <br />
-                输入上方配对码完成配对
+              <div className="text-xs text-gray-500 mb-3">手机扫码即连（{Math.floor(remainingSeconds / 60)}:{String(remainingSeconds % 60).padStart(2, '0')} 后过期）</div>
+              <div className={`flex justify-center ${lanPairUrl && relayPairUrl ? 'gap-6' : ''}`}>
+                {lanPairUrl && (
+                  <div>
+                    <div className="bg-white p-2.5 rounded-lg border border-purple-100 inline-block">
+                      <QRCodeSVG value={lanPairUrl} size={140} level="M" />
+                    </div>
+                    <div className="text-xs text-gray-500 mt-1.5">同 Wi-Fi 直连</div>
+                  </div>
+                )}
+                {relayPairUrl && (
+                  <div>
+                    <div className="bg-white p-2.5 rounded-lg border border-purple-100 inline-block">
+                      <QRCodeSVG value={relayPairUrl} size={140} level="M" />
+                    </div>
+                    <div className="text-xs text-gray-500 mt-1.5">远程中转</div>
+                  </div>
+                )}
               </div>
-              <Button variant="ghost" size="sm" onClick={handleGenerateCode} className="mt-3">
+              {!lanPairUrl && !relayPairUrl && (
+                <div className="text-xs text-gray-500 mb-1">未获取到网络地址，请用下方配对码手动连接</div>
+              )}
+              <div className="text-xs text-gray-500 mt-3">
+                或手动连接：手机浏览器访问{' '}
+                <code className="bg-white px-1.5 py-0.5 rounded text-purple-600">
+                  {lanPairUrl ? `http://${pairLanIp}:17530/test` : 'http://电脑IP:17530/test'}
+                </code>
+                ，输入配对码
+              </div>
+              <div className="text-2xl font-mono font-bold tracking-[0.3em] text-purple-700 mt-2">{pairCode}</div>
+              <Button variant="ghost" size="sm" onClick={handleGenerateCode} className="mt-2">
                 <RefreshCw className="w-3 h-3 mr-1" /> 重新生成
               </Button>
             </div>
           ) : (
             <Button onClick={handleGenerateCode} disabled={loading} size="sm">
               <QrCode className="w-4 h-4 mr-1" />
-              {loading ? '生成中...' : pairCode ? '配对码已过期，重新生成' : '生成配对码'}
+              {loading ? '生成中...' : pairCode ? '配对码已过期，重新生成' : '生成配对二维码'}
             </Button>
           )}
         </div>
@@ -182,19 +221,19 @@ export function RemoteAccessSection() {
       <div className="text-xs text-gray-400 space-y-1">
         <div className="flex items-start gap-1">
           <span className="text-purple-400">1.</span>
-          <span>确保手机和电脑在同一 Wi-Fi 网络</span>
+          <span>点击「生成配对二维码」</span>
         </div>
         <div className="flex items-start gap-1">
           <span className="text-purple-400">2.</span>
-          <span>点击「生成配对码」获取 6 位数字</span>
+          <span>手机相机扫码（同 Wi-Fi 扫「直连」码；外出远程扫「中转」码）自动完成配对</span>
         </div>
         <div className="flex items-start gap-1">
           <span className="text-purple-400">3.</span>
-          <span>手机浏览器访问 <code className="bg-gray-100 px-1 rounded">http://电脑IP:17530/test</code></span>
+          <span>无法扫码时，手机浏览器访问 <code className="bg-gray-100 px-1 rounded">http://电脑IP:17530/test</code> 手动输入配对码</span>
         </div>
         <div className="flex items-start gap-1">
           <span className="text-purple-400">4.</span>
-          <span>输入配对码完成连接，即可手机端创作</span>
+          <span>配对后手机与电脑自动保持连接，在家走局域网、在外走中转</span>
         </div>
       </div>
     </div>

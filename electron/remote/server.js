@@ -32,6 +32,8 @@ const {
   issueToken, validateToken, getToken, ensureDeviceId, getRemoteConfig,
 } = require('./auth')
 const { EventType, SeqCounter, createEvent, serializeEvent } = require('./wsProtocol')
+const { notifyTokenRotated } = require('./relayClient')
+const { toHttpsOrigin } = require('./urls')
 
 const PORT = 17530
 const CORS_HEADERS = {
@@ -191,9 +193,17 @@ async function handlePair(req, res, pathname) {
     if (!deviceId) return sendJson(res, 401, { error: '配对码消费失败' })
 
     const token = issueToken(deviceId)
+    // P1-A：token 已轮换，立即同步中转连接。
+    // 必须在响应回传【之前】调用：token_update 与配对响应走同一条中转 WS（TCP 有序），
+    // 保证手机拿到新 token 去连服务器时，服务器侧登记的已是新 token（消除 4002 窗口）。
+    try { notifyTokenRotated() } catch (err) {
+      console.warn('[remote-server] 同步中转 token 失败:', err.message)
+    }
     // C1：下发电脑内网 IPv4，供手机端在家优先走局域网直连（LAN⇔relay 漫游）
     const lanIp = getLanIpv4()
-    return sendJson(res, 200, { token, deviceId, expiresIn: 90 * 24 * 60 * 60, lanIp })
+    // P3：一并下发中转 HTTPS 地址——在家扫局域网码配对时手机也能记住中转地址，离家自动切中转
+    const relayUrl = toHttpsOrigin(store.get('settings', {}).relayServer || '')
+    return sendJson(res, 200, { token, deviceId, expiresIn: 90 * 24 * 60 * 60, lanIp, relayUrl })
   }
 
   return false
@@ -647,4 +657,4 @@ function stopLocalServer() {
   }
 }
 
-module.exports = { startLocalServer, stopLocalServer, PORT }
+module.exports = { startLocalServer, stopLocalServer, getLanIpv4, toHttpsOrigin, PORT }
