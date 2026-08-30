@@ -95,11 +95,17 @@ export class RelaySocket {
       }
       const onReject = (e: Error) => {
         if (settled) return
-        if (attempt < 2) {
-          // 首次失败：快速重试一次（针对瞬时抖动 / 首启延迟），不进入退避
+        // 首连重试窗口：最多 4 次、间隔 700ms（合计约 3s）。
+        // 覆盖两类场景：a) 瞬时抖动 / 首启延迟；b) 旧版中转（无 token_update_ack）
+        // 在配对后靠断线重连重新登记新 token 的 ~3s 窗口内，手机携新 token 首连
+        // 会被 4002 拒绝——此前只重试 1 次即放弃，表现为"配对成功却一直断开，
+        // 刷新若干次才恢复"。新版中转有 ack 原地轮换，正常不会走到第 2 次。
+        if (attempt < 4) {
           settled = true
           clearTimeout(timer)
-          this.connectWithRetry(attempt + 1).then(resolve, reject)
+          setTimeout(() => {
+            this.connectWithRetry(attempt + 1).then(resolve, reject)
+          }, 700)
           return
         }
         settled = true

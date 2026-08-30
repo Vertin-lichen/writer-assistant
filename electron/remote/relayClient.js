@@ -6,6 +6,7 @@
  *
  * 工作原理：
  * 1. 电脑启动后主动连 wss://relay.example.com/connect?token=xxx&role=pc
+ *    （未配对时以 unpaired-<deviceId> 占位 token 连接，保证手机可经中转发起首次配对）
  * 2. 手机端也连服务器（role=mobile）
  * 3. 手机发 http_request → 服务器中转 → 电脑端本地 fetch → SSE/JSON 通过 WS 推回
  *
@@ -20,10 +21,11 @@ try {
 }
 
 const { store } = require('../store')
-const { getToken } = require('./auth')
+const { getToken, ensureDeviceId } = require('./auth')
 
 let ws = null
 let reconnectTimer = null
+let tokenAckTimer = null
 let started = false
 
 function startRelayClient() {
@@ -33,28 +35,36 @@ function startRelayClient() {
   connect()
 }
 
-/** 读取当前配置（token / 中转地址）。每次连接都现读，配对轮换 token、改地址后无需重启应用 */
+/**
+ * 读取当前配置（token / 中转地址）。每次连接都现读，配对轮换 token、改地址后无需重启应用。
+ *
+ * 未配对时以占位 token 连接（而非跳过）：中转配对必须由"已连接的电脑"处理，
+ * 若未配对就不连接，全新电脑的首次远程配对会陷入"配对需在线、在线需配对"的死锁
+ * （表现为手机端永远报"电脑离线"）。relay 对 role=pc 无条件登记；
+ * 配对成功后 notifyTokenRotated 会把正式 token 同步上去替换占位登记。
+ */
 function readConnectConfig() {
-  const tokenInfo = getToken()
-  if (!tokenInfo) return null
   const settings = store.get('settings', {}) || {}
   const relayServer = (settings.relayServer || '').trim()
   if (!relayServer) return null
-  return { token: tokenInfo.token, deviceId: tokenInfo.deviceId, relayServer }
+  const tokenInfo = getToken()
+  if (tokenInfo) return { token: tokenInfo.token, deviceId: tokenInfo.deviceId, relayServer }
+  const deviceId = ensureDeviceId()
+  return { token: `unpaired-${deviceId.slice(0, 8)}`, deviceId, relayServer, unpaired: true }
 }
 
 function connect() {
   if (!started) return
   const cfg = readConnectConfig()
   if (!cfg) {
-    console.log('[relay] 未配对或未配置服务器地址，暂不连接（配对/配置后自动连接）')
+    console.log('[relay] 未配置服务器地址，暂不连接（保存中转地址后自动连接）')
     return
   }
   const { token, deviceId, relayServer } = cfg
   const wsUrl = relayServer.replace(/^http/, 'ws').replace(/\/+$/, '') + '/connect'
-  const url = `${wsUrl}?token=${token}&role=pc&deviceId=${encodeURIComponent(deviceId)}`
+  const url = `${wsUrl}?token=${encodeURIComponent(token)}&role=pc&deviceId=${encodeURIComponent(deviceId)}`
 
-  console.log(`[relay] connecting to ${relayServer}...`)
+  console.log(`[relay] connecting to ${relayServer}${cfg.unpaired ? ' (未配对，占位身份供手机远程配对)' : ''}...`)
 
   try {
     ws = new WebSocket(url)
@@ -71,7 +81,7 @@ function connect() {
     // 建连期间 token 被轮换（如恰好此时完成配对）：开后立即同步最新 token
     const current = getToken()
     if (current && current.token !== token) {
-      ws.send(JSON.stringify({ type: 'token_update', token: current.token }))
+      sendTokenUpdate(current.token)
       console.log('[relay] token 已在建连期间轮换，已通知服务器更新')
     }
   })
@@ -90,6 +100,16 @@ function connect() {
       return
     }
 
+    // token 轮换确认（新版 relay 回执；旧版不回，由 3s 兜底重连处理）
+    if (msg.type === 'token_update_ack') {
+      if (tokenAckTimer) {
+        clearTimeout(tokenAckTimer)
+        tokenAckTimer = null
+      }
+      console.log('[relay] 服务器已确认新 token')
+      return
+    }
+
     // 状态通知
     if (msg.type === 'status') {
       console.log('[relay] status:', JSON.stringify(msg.data))
@@ -104,6 +124,10 @@ function connect() {
 
   ws.on('close', (code, reason) => {
     if (sock !== ws) return // 已被新连接替换或已主动 stop，忽略旧连接的关闭事件
+    if (tokenAckTimer) {
+      clearTimeout(tokenAckTimer)
+      tokenAckTimer = null
+    }
     console.log(`[relay] disconnected (code=${code}), reconnecting in 5s...`)
     scheduleReconnect()
   })
@@ -116,6 +140,41 @@ function connect() {
 function scheduleReconnect() {
   if (reconnectTimer) clearTimeout(reconnectTimer)
   reconnectTimer = setTimeout(connect, 5000)
+}
+
+/**
+ * 发送 token 轮换，并等待服务器确认（token_update_ack，新版 relay 支持）。
+ * 3 秒未确认（旧版服务器不认识该消息）则断开重连、以新 token 重新登记——
+ * 保证对未升级的旧版 relay 也正确生效，只是多一次断线重连。
+ */
+function sendTokenUpdate(token) {
+  wsSend({ type: 'token_update', token })
+  if (tokenAckTimer) clearTimeout(tokenAckTimer)
+  tokenAckTimer = setTimeout(() => {
+    tokenAckTimer = null
+    console.log('[relay] token_update 未获服务器确认（可能为旧版），重连以新 token 重新登记')
+    forceReconnect()
+  }, 3000)
+}
+
+/** 立即断开当前连接并用最新配置重连（token 轮换兜底 / 地址变更共用） */
+function forceReconnect() {
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer)
+    reconnectTimer = null
+  }
+  if (tokenAckTimer) {
+    clearTimeout(tokenAckTimer)
+    tokenAckTimer = null
+  }
+  const old = ws
+  ws = null
+  if (old) {
+    old.removeAllListeners()
+    old.on('error', () => {}) // 避免 terminate 触发未处理错误事件
+    try { old.terminate() } catch { /* noop */ }
+  }
+  connect()
 }
 
 /**
@@ -132,13 +191,13 @@ function notifyTokenRotated() {
   if (!cfg) return
 
   if (ws && ws.readyState === 1) {
-    // 已在线：原地同步新 token，免断线重连
-    ws.send(JSON.stringify({ type: 'token_update', token: cfg.token }))
+    // 已在线：原地同步新 token，免断线重连（3s 未获确认自动兜底重连）
+    sendTokenUpdate(cfg.token)
     console.log('[relay] token 已轮换，已通知服务器更新')
   } else if (ws && ws.readyState === WebSocket.CONNECTING) {
     // 在建连：open 后会比对并补发 token_update，无需处理
   } else {
-    // 未连接（含启动时未配对被跳过的情况）：现在带新 token 连接
+    // 未连接：现在带新 token 连接
     connect()
   }
 }
@@ -211,6 +270,10 @@ function stopRelayClient() {
   if (reconnectTimer) {
     clearTimeout(reconnectTimer)
     reconnectTimer = null
+  }
+  if (tokenAckTimer) {
+    clearTimeout(tokenAckTimer)
+    tokenAckTimer = null
   }
   if (ws) {
     ws.close()

@@ -32,8 +32,9 @@ export function PairView({ onPaired }: Props) {
         onPaired()
       })
       .catch((err) => {
-        // 回退手动表单（配对码已预填）
+        // 回退手动表单（配对码已预填，服务器地址预填扫码页 origin，通常无需修改）
         setAutoPairing(false)
+        setServerUrl(window.location.origin)
         setError(err instanceof Error ? err.message : '扫码配对失败，请手动输入')
       })
   }, [onPaired])

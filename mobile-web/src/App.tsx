@@ -22,7 +22,19 @@ function readTab(): Tab {
 }
 
 export default function App() {
-  const [paired, setPaired] = useState(() => !!getToken())
+  const [paired, setPaired] = useState(() => {
+    // 扫码进入（URL 带 #code=xxxxxx）代表用户刚扫了电脑端新配对码：
+    // 此时本地若残留旧 token（可能已被电脑端轮换或解除配对），一律视为未配对，
+    // 交给 PairView 走扫码自动配对。否则旧 token 会让页面直接落在"● 断开"主界面，
+    // 反复刷新/扫码均无效，必须手点"解除配对"才能恢复——形成"扫码永远连不上"的假象。
+    try {
+      if (window.location.hash.match(/code=(\d{6})/)) {
+        clearAuth()
+        return false
+      }
+    } catch { /* noop */ }
+    return !!getToken()
+  })
   const [tab, setTab] = useState<Tab>(readTab)
   const [online, setOnline] = useState(false)
   const [mode, setMode] = useState<'lan' | 'relay' | null>(null)

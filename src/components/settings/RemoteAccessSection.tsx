@@ -102,25 +102,32 @@ export function RemoteAccessSection() {
               : status?.localHealthy === false ? 'text-red-600'
                 : 'text-gray-400'
           }>
-            {status?.localHealthy === true ? '✓ 在线，可服务手机'
+            {status?.localHealthy === true ? '✓ 在线（本机自检，局域网可用）'
               : status?.localHealthy === false ? '✗ 未响应（应用可能被挂起）'
                 : '探测中...'}
           </span>
         </div>
-        {/* P0-5：relay 真实 pcConnected（电脑是否真经服务器连着） */}
+        {/* P0-5：relay 真实 pcConnected（电脑是否真经服务器连着）——远程扫码配对与远程访问都依赖此连接 */}
         {status?.relayServer ? (
-          <div className="flex justify-between text-xs">
-            <span className="text-gray-500">中转服务器</span>
-            <span className={
-              status?.relayPcConnected != null
-                ? (status.relayPcConnected >= 1 ? 'text-green-600' : 'text-red-600')
-                : 'text-gray-400'
-            }>
-              {status?.relayPcConnected != null
-                ? (status.relayPcConnected >= 1 ? `✓ 电脑已连接 (${status.relayPcConnected})` : '✗ 电脑未连接')
-                : '探测中...'}
-            </span>
-          </div>
+          <>
+            <div className="flex justify-between text-xs">
+              <span className="text-gray-500">中转服务器</span>
+              <span className={
+                status?.relayPcConnected != null
+                  ? (status.relayPcConnected >= 1 ? 'text-green-600' : 'text-red-600')
+                  : 'text-gray-400'
+              }>
+                {status?.relayPcConnected != null
+                  ? (status.relayPcConnected >= 1 ? `✓ 电脑已连接 (${status.relayPcConnected})` : '✗ 电脑未连接')
+                  : '探测中...'}
+              </span>
+            </div>
+            {status?.relayPcConnected === 0 && (
+              <div className="text-[11px] text-red-500 leading-relaxed">
+                电脑未连上中转：远程扫码配对/远程访问不可用（局域网不受影响）。请确认中转地址已保存、服务器可达
+              </div>
+            )}
+          </>
         ) : null}
         <div className="flex justify-between text-xs">
           <span className="text-gray-500">配对状态</span>

@@ -16,7 +16,7 @@ const { registerTokensIpc } = require('./repo/tokens')
 const { registerSearchToolsIpc } = require('./repo/searchTools')
 const { initLogSystem, registerAgentLogsIpc } = require('./repo/agentLogs')
 const { startLocalServer, getLanIpv4, toHttpsOrigin } = require('./remote/server')
-const { startRelayClient, stopRelayClient, restartRelayClient } = require('./remote/relayClient')
+const { startRelayClient, restartRelayClient } = require('./remote/relayClient')
 const { createPairCode, getToken, revokeToken, getRemoteConfig } = require('./remote/auth')
 
 let mainWindow = null
@@ -148,8 +148,8 @@ app.whenReady().then(() => {
   })
   ipcMain.handle('remote:revoke', () => {
     revokeToken()
-    // 断开中转连接（服务器侧随连接关闭清除 token 登记手机即被拒），重新配对时会自动重连
-    stopRelayClient()
+    // 重启中转连接：断开旧 token 登记、以未配对占位身份重连，保持"手机可远程重新配对"能力
+    restartRelayClient()
     return true
   })
   // 章节变更 → 广播到渲染端（小说列表自动刷新）

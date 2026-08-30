@@ -34,6 +34,9 @@ const pcSockets = new Map()
 // requestId → { res, timer }（HTTPS→WS→HTTPS 的配对回程关联）
 const pendingHttp = new Map()
 
+// pairHits: /api/pair 限流记录表（20260829 服务器侧热修，回填入仓库）
+const pairHits = new Map()
+
 // ===== 日志 =====
 
 function log(level, msg) {
@@ -208,6 +211,19 @@ const server = http.createServer((req, res) => {
       try {
         const { code } = JSON.parse(body)
 
+        // rateLimit20260829: /api/pair 每 IP 每分钟限 10 次，超限 429
+        const pairIp = req.headers['x-real-ip'] || req.socket.remoteAddress || 'unknown';
+        const nowMs = Date.now();
+        const hits = (pairHits.get(pairIp) || []).filter((t) => nowMs - t < 60000);
+        if (hits.length >= 10) {
+          res.writeHead(429, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: '请求过于频繁，请稍后再试' }));
+          return;
+        }
+        hits.push(nowMs);
+        pairHits.set(pairIp, hits);
+        if (pairHits.size > 10000) pairHits.clear();
+
         // 找到已连接的电脑（单设备即唯一 pc）
         let targetWs = null
         for (const ws of pcSockets.values()) {
@@ -215,7 +231,7 @@ const server = http.createServer((req, res) => {
         }
         if (!targetWs) {
           res.writeHead(503, { 'Content-Type': 'application/json' })
-          res.end(JSON.stringify({ error: '电脑离线，无法配对（请确认电脑端作家助手已启动并联网）' }))
+          res.end(JSON.stringify({ error: `电脑离线，无法配对（当前中转在线电脑数：${pcSockets.size}；请确认电脑端作家助手已启动、中转地址已保存）` }))
           return
         }
 
@@ -230,6 +246,15 @@ const server = http.createServer((req, res) => {
           }
         }, 30000)
         pendingHttp.set(requestId, { res, timer })
+
+        // cap20260829: 挂起配对请求上限 50，防内存 DoS
+        if (pendingHttp.size >= 50) {
+          clearTimeout(timer);
+          pendingHttp.delete(requestId);
+          res.writeHead(503, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: '服务繁忙，请稍后再试' }));
+          return;
+        }
 
         targetWs.send(JSON.stringify({
           type: 'http_request',
@@ -341,8 +366,10 @@ function bindSocket(ws, conn, role, deviceId) {
       // token 轮换在线更新：电脑配对成功后下发新 token，原地更新权威登记。
       // 免断线重连，消除"配对成功 → 手机立即连接 → 仍被旧 token 4002 拒绝"的窗口。
       // 仅信任 PC 角色连接（其接入时已出示旧 token 完成一次鉴权）。
+      // 回执 token_update_ack 供电脑端确认；旧版电脑端不识别 ack 亦无影响。
       if (msg.type === 'token_update' && role === 'pc' && typeof msg.token === 'string' && msg.token.length >= 32) {
         pcTokens.set(deviceId, msg.token)
+        ws.send(JSON.stringify({ type: 'token_update_ack', data: { ok: true } }))
         log('info', `Token rotated in-place for PC device=${deviceId.slice(0, 8)}`)
         return
       }
