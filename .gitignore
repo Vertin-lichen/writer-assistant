@@ -1,0 +1,40 @@
+# ===== 依赖 =====
+node_modules/
+
+# ===== 构建产物 =====
+dist/
+release/
+release-*/
+*.exe
+*.exe.blockmap
+*.dmg
+*.AppImage
+*.deb
+*.blockmap
+builder-debug.yml
+
+# ===== 运行时数据 / 用户数据 =====
+writer-assistant-data.json
+userData/
+backup/
+
+# ===== 日志 =====
+*.log
+logs/
+
+# ===== 环境变量 / 密钥 =====
+.env
+.env.*
+*.secret
+
+# ===== 编辑器 / IDE =====
+.vscode/
+.idea/
+.zcode/
+*.swp
+.DS_Store
+Thumbs.db
+
+# ===== 临时 =====
+*.tmp
+check-asar.cjs

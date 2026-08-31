@@ -10,7 +10,7 @@
 
 const APP_REPO = 'Vertin-lichen/writer-assistant'
 const APP_RELEASES_URL = `https://github.com/${APP_REPO}/releases`
-const APP_CHANGELOG_PATH = `${APP_REPO}@main/writer-assistant-desktop/CHANGELOG.md`
+const APP_CHANGELOG_PATH = `${APP_REPO}@main/CHANGELOG.md`
 
 const UPDATE_SOURCES = [
   { kind: 'api', base: 'https://api.github.com' },
